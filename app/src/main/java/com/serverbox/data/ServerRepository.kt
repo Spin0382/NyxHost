@@ -74,6 +74,8 @@ class ServerRepository(private val root: File) {
     }
 
     private fun dirSize(file: File): Long {
+        // Symlinks may point into the shared runtime prefix; they are not part of the server.
+        if (java.nio.file.Files.isSymbolicLink(file.toPath())) return 0L
         if (file.isFile) return file.length()
         if (!file.isDirectory) return 0L
         return file.listFiles()?.sumOf { dirSize(it) } ?: 0L

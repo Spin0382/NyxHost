@@ -61,6 +61,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,9 +120,18 @@ fun ServerDetailScreen(
     }
 
     val isRunning = runningMap[id] == true
-    val installed = remember(id, fsRevision) { vm.isServerInstalled(id) }
-    val isInstalling = installServerId == id &&
-        (install is AppViewModel.InstallState.Running || install is AppViewModel.InstallState.Failed)
+    // Seeded on first composition, refreshed off the main thread on every fs revision.
+    var installed by remember(id) { mutableStateOf(vm.isServerInstalled(id)) }
+    LaunchedEffect(id, fsRevision) {
+        installed = withContext(Dispatchers.IO) { vm.isServerInstalled(id) }
+    }
+    // Derived so download progress ticks do not recompose the whole screen.
+    val isInstalling by remember(id) {
+        derivedStateOf {
+            installServerId == id &&
+                (install is AppViewModel.InstallState.Running || install is AppViewModel.InstallState.Failed)
+        }
+    }
     val needsDownload = !installed
     val context = LocalContext.current
     var showBatteryPrompt by rememberSaveable { mutableStateOf(false) }
@@ -211,10 +221,7 @@ fun ServerDetailScreen(
             Spacer(Modifier.height(10.dp))
 
             if (isInstalling) {
-                InstallProgressCard(
-                    state = install,
-                    onRetry = { vm.downloadServer(id) },
-                )
+                InstallSection(vm = vm, onRetry = { vm.downloadServer(id) })
                 Spacer(Modifier.weight(1f))
                 Spacer(Modifier.height(10.dp))
             } else {
@@ -513,6 +520,13 @@ private fun Stat(label: String, value: String) {
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/** Leaf collector: only this card recomposes on download progress ticks. */
+@Composable
+private fun InstallSection(vm: AppViewModel, onRetry: () -> Unit) {
+    val install by vm.install.collectAsStateWithLifecycle()
+    InstallProgressCard(state = install, onRetry = onRetry)
 }
 
 @Composable

@@ -51,6 +51,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,7 +79,9 @@ private const val PLAYIT_TUNNELS_URL = "https://playit.gg/account/tunnels"
 /** Compact header control (Anvil-MC style): shows tunnel state and opens the sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TunnelChip(state: PlayitManager.PlayitState, onClick: () -> Unit) {
+fun TunnelChip(playit: StateFlow<PlayitManager.PlayitState>, onClick: () -> Unit) {
+    // Collected here so playit state changes only recompose the chip, not the whole screen.
+    val state by playit.collectAsStateWithLifecycle()
     val dot = when {
         state.address != null -> TunnelGreen
         state.running -> TunnelAmber
@@ -132,7 +137,7 @@ fun TunnelSheet(
     val context = LocalContext.current
     var showRelinkConfirm by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { vm.refreshPlayitInstalled() }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { vm.refreshPlayitInstalled() } }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

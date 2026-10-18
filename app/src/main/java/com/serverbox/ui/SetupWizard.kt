@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -106,7 +107,8 @@ fun SetupWizard(vm: AppViewModel, onFinished: () -> Unit) {
 
     val isMinecraft = gameIndex == 0
     val flavor = ServerFlavor.valueOf(flavorName)
-    val installing = install is AppViewModel.InstallState.Running
+    // Derived so per-tick progress updates do not recompose the wizard.
+    val installing by remember { derivedStateOf { install is AppViewModel.InstallState.Running } }
 
     BackHandler(enabled = step > 0 && !installing) { step-- }
 
@@ -188,7 +190,6 @@ fun SetupWizard(vm: AppViewModel, onFinished: () -> Unit) {
                     onVersion = { version = it },
                     terrariaBuild = terrariaBuild,
                     onTerrariaBuild = { terrariaBuild = it },
-                    install = install,
                     onInstall = {
                         val config = ServerConfig.create(
                             name = name.ifBlank { "Mi servidor" },
@@ -639,12 +640,12 @@ private fun VersionStep(
     onVersion: (String) -> Unit,
     terrariaBuild: String,
     onTerrariaBuild: (String) -> Unit,
-    install: AppViewModel.InstallState,
     onInstall: () -> Unit,
 ) {
     var mcVersions by remember { mutableStateOf<List<String>?>(null) }
-    val releases = vm.terrariaReleases()
+    val releases = remember { vm.terrariaReleases() }
     val selectedBuild = terrariaBuild.ifBlank { releases.first().build }
+    val terrariaLabels = remember(releases) { releases.map { it.label } }
 
     LaunchedEffect(flavor) {
         if (isMinecraft) {
@@ -706,7 +707,7 @@ private fun VersionStep(
                 FieldLabel("Elegir otra versión")
                 Spacer(Modifier.height(8.dp))
                 VersionGrid(
-                    options = loaded.drop(1),
+                    options = remember(loaded) { loaded.drop(1) },
                     selected = version,
                     onSelect = onVersion,
                 )
@@ -714,7 +715,7 @@ private fun VersionStep(
         }
     } else {
         VersionGrid(
-            options = releases.map { it.label },
+            options = terrariaLabels,
             selected = releases.firstOrNull { it.build == selectedBuild }?.label ?: "",
             onSelect = { label ->
                 releases.firstOrNull { it.label == label }?.let { onTerrariaBuild(it.build) }
@@ -724,6 +725,13 @@ private fun VersionStep(
 
     Spacer(Modifier.height(24.dp))
 
+    InstallFooter(vm = vm, onInstall = onInstall)
+}
+
+/** Leaf collector: only the footer recomposes on install progress ticks. */
+@Composable
+private fun InstallFooter(vm: AppViewModel, onInstall: () -> Unit) {
+    val install by vm.install.collectAsStateWithLifecycle()
     when (install) {
         AppViewModel.InstallState.Idle ->
             InstallButton(onClick = onInstall, label = "INSTALAR  →")
@@ -801,8 +809,10 @@ private fun FeaturedCard(
 
 @Composable
 private fun VersionGrid(options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    // Chunking is remembered so recompositions do not rebuild the whole grid.
+    val rows = remember(options) { options.chunked(3) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        options.chunked(3).forEach { rowItems ->
+        rows.forEach { rowItems ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 rowItems.forEach { option ->
                     VersionButton(

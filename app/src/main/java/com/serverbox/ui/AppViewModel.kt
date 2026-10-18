@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 private const val MAX_VIEW_LINES = 5000
 
@@ -65,6 +66,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             withContext(Dispatchers.IO) { repo.delete(id) }
             console.remove(id)
+            sizeCache.remove(id)
             refresh()
         }
     }
@@ -128,7 +130,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearConsole(id: String) = console.clear(id)
 
-    fun dirSize(id: String): Long = repo.dirSizeBytes(id)
+    private val sizeCache = ConcurrentHashMap<String, Pair<Int, Long>>()
+
+    /** Cached per file-system revision: walking a world directory is expensive. */
+    fun dirSize(id: String): Long {
+        val revision = _fsRevision.value
+        sizeCache[id]?.takeIf { it.first == revision }?.let { return it.second }
+        val size = repo.dirSizeBytes(id)
+        sizeCache[id] = revision to size
+        return size
+    }
 
     fun hasMinecraftJar(id: String): Boolean =
         File(repo.rootDirFor(id), Engines.MINECRAFT_JAR).isFile
@@ -156,23 +167,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val isDirectory: Boolean,
         val size: Long,
         val modified: Long,
+        /** Preformatted "4.2 MB · 18/10/26 15:30" label; rows must not format in composition. */
+        val subtitle: String,
     )
 
     fun listDir(id: String, relativePath: String): List<FileEntry> {
         val root = repo.rootDirFor(id)
         val dir = resolveInside(root, relativePath) ?: return emptyList()
         val files = dir.listFiles() ?: return emptyList()
-        return files
-            .sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
-            .map { entry ->
-                FileEntry(
-                    name = entry.name,
-                    relativePath = entry.relativeTo(root).path,
-                    isDirectory = entry.isDirectory,
-                    size = if (entry.isFile) entry.length() else 0L,
-                    modified = entry.lastModified(),
-                )
-            }
+        // One stat pass per entry, then sort on the materialized fields: the old comparator
+        // called File.isDirectory (a syscall) inside every comparison.
+        val entries = files.map { entry ->
+            val isDirectory = entry.isDirectory
+            val size = if (!isDirectory && entry.isFile) entry.length() else 0L
+            val modified = entry.lastModified()
+            FileEntry(
+                name = entry.name,
+                relativePath = entry.relativeTo(root).path,
+                isDirectory = isDirectory,
+                size = size,
+                modified = modified,
+                subtitle = if (isDirectory) {
+                    "Carpeta · ${formatDate(modified)}"
+                } else {
+                    "${formatSize(size)} · ${formatDate(modified)}"
+                },
+            )
+        }
+        val sortKeys = entries.associateWith { it.name.lowercase() }
+        return entries.sortedWith(
+            compareByDescending<FileEntry> { it.isDirectory }.thenBy { sortKeys.getValue(it) },
+        )
     }
 
     fun readTextFile(id: String, relativePath: String): String {

@@ -45,10 +45,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,7 +95,10 @@ fun ServerSettingsScreen(
 ) {
     val servers by vm.servers.collectAsStateWithLifecycle()
     val running by vm.running.collectAsStateWithLifecycle()
-    val playit by vm.playit.collectAsStateWithLifecycle()
+    // Mapped to a boolean so tunnel polling does not recompose the settings screen.
+    val tunnelUsesThis by remember(id) {
+        vm.playit.map { it.running && it.serverId == id }
+    }.collectAsStateWithLifecycle(initialValue = false)
     val config = servers.firstOrNull { it.id == id }
 
     if (config == null) {
@@ -111,7 +117,7 @@ fun ServerSettingsScreen(
     var name by rememberSaveable(config.id) { mutableStateOf(config.name) }
     var port by rememberSaveable(config.id) { mutableStateOf(config.port.toString()) }
     var players by rememberSaveable(config.id) { mutableStateOf(config.maxPlayers.toString()) }
-    var memory by rememberSaveable(config.id) { mutableStateOf(config.memoryMb.toFloat()) }
+    val memory = rememberSaveable(config.id) { mutableStateOf(config.memoryMb.toFloat()) }
     var motd by rememberSaveable(config.id) { mutableStateOf(config.motd) }
     var seed by rememberSaveable(config.id) { mutableStateOf(config.seed) }
     var password by rememberSaveable(config.id) { mutableStateOf(config.password) }
@@ -128,7 +134,6 @@ fun ServerSettingsScreen(
     val portError = portValue == null || portValue !in 1..65535
     val playersError = playersValue == null || playersValue !in 1..maxPlayersLimit
     val canSave = name.isNotBlank() && !portError && !playersError
-    val tunnelUsesThis = playit.running && playit.serverId == id
     val portChangedUnderTunnel = tunnelUsesThis && portValue != null && portValue != config.port
 
     Scaffold(
@@ -185,7 +190,7 @@ fun ServerSettingsScreen(
                         terrariaLabel
                     },
                     isRunning = isRunning,
-                    memoryMb = memory.toInt(),
+                    memoryMb = { memory.value.toInt() },
                     maxPlayers = playersValue ?: config.maxPlayers,
                 )
 
@@ -312,40 +317,7 @@ fun ServerSettingsScreen(
                         isError = playersError,
                     )
                     if (isMinecraft) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "Memoria JVM",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                "${memory.toInt()} MB",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Slider(
-                            value = memory,
-                            onValueChange = { memory = it },
-                            valueRange = 256f..4096f,
-                            steps = 14,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = Color(0xFF232623),
-                            ),
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MemoryChip("0.5 GB", memory == 512f) { memory = 512f }
-                            MemoryChip("1 GB", memory == 1024f) { memory = 1024f }
-                            MemoryChip("2 GB", memory == 2048f) { memory = 2048f }
-                            MemoryChip("4 GB", memory == 4096f) { memory = 4096f }
-                        }
+                        MemorySection(memory = memory)
                     }
                 }
 
@@ -387,7 +359,7 @@ fun ServerSettingsScreen(
                                 name = name.trim(),
                                 port = portValue ?: config.port,
                                 maxPlayers = playersValue ?: config.maxPlayers,
-                                memoryMb = memory.toInt(),
+                                memoryMb = memory.value.toInt(),
                                 motd = motd.trim(),
                                 seed = seed.trim(),
                                 password = password,
@@ -425,7 +397,8 @@ private fun SettingsHeader(
     displayName: String,
     versionLabel: String,
     isRunning: Boolean,
-    memoryMb: Int,
+    /** Deferred read so dragging the memory slider does not recompose the whole screen. */
+    memoryMb: () -> Int,
     maxPlayers: Int,
 ) {
     Card(
@@ -473,7 +446,7 @@ private fun SettingsHeader(
                 SettingsStat("VERSIÓN", versionLabel, Modifier.weight(1f))
                 SettingsStat(
                     "MEMORIA",
-                    if (config.type == GameType.MINECRAFT) "$memoryMb MB" else "—",
+                    if (config.type == GameType.MINECRAFT) "${memoryMb()} MB" else "—",
                     Modifier.weight(1f),
                 )
                 SettingsStat("MÁX. JUGADORES", maxPlayers.toString(), Modifier.weight(1f))
@@ -688,6 +661,46 @@ private fun SettingsActionRow(title: String, subtitle: String, onClick: () -> Un
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/** Owns the slider reads: dragging recomposes only this section, not the whole screen. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun MemorySection(memory: MutableState<Float>) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Memoria JVM",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            "${memory.value.toInt()} MB",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+    Slider(
+        value = memory.value,
+        onValueChange = { memory.value = it },
+        valueRange = 256f..4096f,
+        steps = 14,
+        colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = Color(0xFF232623),
+        ),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MemoryChip("0.5 GB", memory.value == 512f) { memory.value = 512f }
+        MemoryChip("1 GB", memory.value == 1024f) { memory.value = 1024f }
+        MemoryChip("2 GB", memory.value == 2048f) { memory.value = 2048f }
+        MemoryChip("4 GB", memory.value == 4096f) { memory.value = 4096f }
     }
 }
 

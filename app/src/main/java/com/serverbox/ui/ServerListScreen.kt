@@ -60,8 +60,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,7 +102,6 @@ fun ServerListScreen(
     val servers by vm.servers.collectAsStateWithLifecycle()
     val running by vm.running.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val playit by vm.playit.collectAsStateWithLifecycle()
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var showTunnel by rememberSaveable { mutableStateOf(false) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -122,7 +123,7 @@ fun ServerListScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.weight(1f),
                 )
-                TunnelChip(state = playit, onClick = { showTunnel = true })
+                TunnelChip(playit = vm.playit, onClick = { showTunnel = true })
             }
         },
         floatingActionButton = {
@@ -465,14 +466,15 @@ private fun CreateServerDialog(
     var name by rememberSaveable { mutableStateOf("") }
     var typeIndex by rememberSaveable { mutableStateOf(0) }
     var port by rememberSaveable { mutableStateOf("") }
-    var memory by rememberSaveable { mutableStateOf(1024f) }
+    val memory = rememberSaveable { mutableStateOf(1024f) }
     var players by rememberSaveable { mutableStateOf("20") }
     var flavorName by rememberSaveable { mutableStateOf(ServerFlavor.PAPER.name) }
     var version by rememberSaveable { mutableStateOf("") }
     var terrariaBuild by rememberSaveable { mutableStateOf("") }
     var downloadNow by rememberSaveable { mutableStateOf(true) }
     val isMinecraft = typeIndex == 0
-    val releases = vm.terrariaReleases()
+    val releases = remember { vm.terrariaReleases() }
+    val releaseOptions = remember(releases) { releases.map { "${it.label} (${it.build})" } }
     val flavor = ServerFlavor.valueOf(flavorName)
 
     Dialog(
@@ -581,35 +583,7 @@ private fun CreateServerDialog(
                         )
 
                         Spacer(Modifier.height(16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SectionLabel("Memoria JVM")
-                            Text(
-                                "${(memory / 1024f).let { "%.1f".format(it) }} GB",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
-                        Slider(
-                            value = memory,
-                            onValueChange = { memory = it },
-                            valueRange = 256f..4096f,
-                            steps = 14,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = Color(0xFF232623),
-                            ),
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MiniChip("Bajo · 0.5 GB", selected = memory == 512f) { memory = 512f }
-                            MiniChip("Recomendado · 1 GB", selected = memory == 1024f) { memory = 1024f }
-                            MiniChip("Alto · 2 GB", selected = memory == 2048f) { memory = 2048f }
-                        }
+                        MemorySection(memory = memory)
 
                         Spacer(Modifier.height(16.dp))
                         SectionLabel("Jugadores máx.")
@@ -625,7 +599,7 @@ private fun CreateServerDialog(
                         SectionLabel("Versión de Terraria")
                         DropdownField(
                             label = "Versión",
-                            options = releases.map { "${it.label} (${it.build})" },
+                            options = releaseOptions,
                             selected = releases.firstOrNull { it.build == terrariaBuild.ifBlank { releases.first().build } }
                                 ?.let { "${it.label} (${it.build})" } ?: "",
                             onSelect = { label ->
@@ -657,7 +631,7 @@ private fun CreateServerDialog(
                                 name = name.ifBlank { "Server" },
                                 type = if (isMinecraft) GameType.MINECRAFT else GameType.TERRARIA,
                                 port = port.toIntOrNull(),
-                                memoryMb = memory.toInt(),
+                                memoryMb = memory.value.toInt(),
                                 maxPlayers = players.toIntOrNull() ?: 20,
                                 flavor = flavor,
                                 mcVersion = version.trim(),
@@ -762,6 +736,41 @@ private fun SelectionRing(selected: Boolean) {
                     .background(MaterialTheme.colorScheme.onPrimary),
             )
         }
+    }
+}
+
+/** Owns the slider reads: dragging recomposes only this section, not the dialog. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun MemorySection(memory: MutableState<Float>) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SectionLabel("Memoria JVM")
+        Text(
+            "${(memory.value / 1024f).let { "%.1f".format(it) }} GB",
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium,
+        )
+    }
+    Slider(
+        value = memory.value,
+        onValueChange = { memory.value = it },
+        valueRange = 256f..4096f,
+        steps = 14,
+        colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = Color(0xFF232623),
+        ),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MiniChip("Bajo · 0.5 GB", selected = memory.value == 512f) { memory.value = 512f }
+        MiniChip("Recomendado · 1 GB", selected = memory.value == 1024f) { memory.value = 1024f }
+        MiniChip("Alto · 2 GB", selected = memory.value == 2048f) { memory.value = 2048f }
     }
 }
 

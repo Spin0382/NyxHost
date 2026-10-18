@@ -70,9 +70,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+
 
 private val TEXT_EXTENSIONS = setOf(
     "txt", "properties", "json", "yml", "yaml", "toml", "cfg", "conf", "config",
@@ -107,14 +105,14 @@ fun FileManagerScreen(
     var entries by remember { mutableStateOf<List<AppViewModel.FileEntry>>(emptyList()) }
     var revision by remember { mutableStateOf(0) }
 
-    var editing by remember { mutableStateOf<AppViewModel.FileEntry?>(null) }
-    var editorText by remember { mutableStateOf("") }
+    // Seed for the editor dialog: generated once when a file is opened, so typing inside
+    // the dialog never recomposes this screen.
+    var editorSeed by remember { mutableStateOf<Pair<AppViewModel.FileEntry, String>?>(null) }
     var viewing by remember { mutableStateOf<AppViewModel.FileEntry?>(null) }
     var viewLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var renaming by remember { mutableStateOf<AppViewModel.FileEntry?>(null) }
     var creatingDir by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
-    var nameInput by remember { mutableStateOf("") }
 
     LaunchedEffect(serverId, path, revision) {
         entries = withContext(Dispatchers.IO) { vm.listDir(serverId, path) }
@@ -146,14 +144,12 @@ fun FileManagerScreen(
                 },
                 actions = {
                     IconButton(onClick = {
-                        nameInput = ""
                         creatingDir = false
                         showCreate = true
                     }) {
                         Icon(Icons.Default.NoteAdd, contentDescription = "Nuevo archivo")
                     }
                     IconButton(onClick = {
-                        nameInput = ""
                         creatingDir = true
                         showCreate = true
                     }) {
@@ -206,8 +202,7 @@ fun FileManagerScreen(
                                             val text = withContext(Dispatchers.IO) {
                                                 vm.readTextFile(serverId, entry.relativePath)
                                             }
-                                            editorText = text
-                                            editing = entry
+                                            editorSeed = entry to text
                                         }
                                     }
                                 } else {
@@ -218,10 +213,7 @@ fun FileManagerScreen(
                                     ).show()
                                 }
                             },
-                            onRename = {
-                                nameInput = entry.name
-                                renaming = entry
-                            },
+                            onRename = { renaming = entry },
                             onDelete = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) { vm.deleteEntry(serverId, entry.relativePath) }
@@ -235,17 +227,16 @@ fun FileManagerScreen(
         }
     }
 
-    val target = editing
-    if (target != null) {
+    val seed = editorSeed
+    if (seed != null) {
         FileEditorDialog(
-            name = target.name,
-            value = editorText,
-            onValueChange = { editorText = it },
-            onDismiss = { editing = null },
-            onSave = {
+            name = seed.first.name,
+            initialText = seed.second,
+            onDismiss = { editorSeed = null },
+            onSave = { text ->
                 scope.launch {
-                    withContext(Dispatchers.IO) { vm.writeTextFile(serverId, target.relativePath, editorText) }
-                    editing = null
+                    withContext(Dispatchers.IO) { vm.writeTextFile(serverId, seed.first.relativePath, text) }
+                    editorSeed = null
                     revision++
                     android.widget.Toast.makeText(context, "Guardado", android.widget.Toast.LENGTH_SHORT).show()
                 }
@@ -265,11 +256,9 @@ fun FileManagerScreen(
     if (showCreate) {
         TextPromptDialog(
             title = if (creatingDir) "Nueva carpeta" else "Nuevo archivo",
-            value = nameInput,
-            onValueChange = { nameInput = it },
+            initialValue = "",
             onDismiss = { showCreate = false },
-            onConfirm = {
-                val name = nameInput
+            onConfirm = { name ->
                 scope.launch {
                     withContext(Dispatchers.IO) { vm.createEntry(serverId, path, name, creatingDir) }
                     showCreate = false
@@ -283,11 +272,9 @@ fun FileManagerScreen(
     if (rename != null) {
         TextPromptDialog(
             title = "Renombrar",
-            value = nameInput,
-            onValueChange = { nameInput = it },
+            initialValue = rename.name,
             onDismiss = { renaming = null },
-            onConfirm = {
-                val name = nameInput
+            onConfirm = { name ->
                 scope.launch {
                     withContext(Dispatchers.IO) { vm.renameEntry(serverId, rename.relativePath, name) }
                     renaming = null
@@ -377,11 +364,7 @@ private fun FileRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = buildString {
-                        if (entry.isDirectory) append("Carpeta") else append(formatSize(entry.size))
-                        append(" · ")
-                        append(formatDate(entry.modified))
-                    },
+                    text = entry.subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -423,11 +406,12 @@ private fun FileRow(
 @Composable
 private fun FileEditorDialog(
     name: String,
-    value: String,
-    onValueChange: (String) -> Unit,
+    initialText: String,
     onDismiss: () -> Unit,
-    onSave: () -> Unit,
+    onSave: (String) -> Unit,
 ) {
+    // The editable buffer lives here: keystrokes recompose only the dialog.
+    var value by remember(name) { mutableStateOf(initialText) }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -453,7 +437,7 @@ private fun FileEditorDialog(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = value,
-                    onValueChange = onValueChange,
+                    onValueChange = { value = it },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -472,7 +456,7 @@ private fun FileEditorDialog(
                         Text("Cancelar")
                     }
                     Button(
-                        onClick = onSave,
+                        onClick = { onSave(value) },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -536,7 +520,7 @@ private fun ReadOnlyFileDialog(
                             .fillMaxSize()
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                     ) {
-                        itemsIndexed(lines) { _, line ->
+                        itemsIndexed(lines, contentType = { _, _ -> 0 }) { _, line ->
                             Text(
                                 text = line,
                                 color = androidx.compose.ui.graphics.Color(0xFFD5DBD3),
@@ -555,37 +539,28 @@ private fun ReadOnlyFileDialog(
 @Composable
 private fun TextPromptDialog(
     title: String,
-    value: String,
-    onValueChange: (String) -> Unit,
+    initialValue: String,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (String) -> Unit,
 ) {
+    // Owned by the dialog so typing does not recompose the file manager behind it.
+    var value by remember(title) { mutableStateOf(initialValue) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             OutlinedTextField(
                 value = value,
-                onValueChange = onValueChange,
+                onValueChange = { value = it },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = value.isNotBlank()) { Text("Aceptar") }
+            TextButton(onClick = { onConfirm(value) }, enabled = value.isNotBlank()) { Text("Aceptar") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar") }
         },
     )
 }
-
-private fun formatSize(bytes: Long): String = when {
-    bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1024.0 * 1024 * 1024))
-    bytes >= 1L shl 20 -> "%.1f MB".format(bytes / (1024.0 * 1024))
-    bytes >= 1L shl 10 -> "%.0f KB".format(bytes / 1024.0)
-    else -> "$bytes B"
-}
-
-private fun formatDate(millis: Long): String =
-    if (millis <= 0) "—" else SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault()).format(Date(millis))
