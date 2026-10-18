@@ -19,6 +19,8 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Only Spanish (app default) and English library strings are shipped.
+        resourceConfigurations += listOf("es", "en")
     }
 
     buildTypes {
@@ -35,6 +37,8 @@ android {
     buildFeatures {
         compose = true
     }
+
+
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -60,7 +64,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.2")
 
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
@@ -70,6 +73,4 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
-
-    debugImplementation("androidx.compose.ui:ui-tooling")
 }
