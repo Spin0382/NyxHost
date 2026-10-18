@@ -122,7 +122,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendCommand(id: String, text: String) = host.sendCommand(id, text)
 
-    fun lines(id: String) = console.flow(id)
+    fun consoleVersion(id: String) = console.version(id)
+
+    fun consoleSnapshot(id: String) = console.snapshot(id)
 
     fun clearConsole(id: String) = console.clear(id)
 

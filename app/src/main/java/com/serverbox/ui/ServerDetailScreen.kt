@@ -518,7 +518,9 @@ private fun Stat(label: String, value: String) {
 @Composable
 private fun ConsoleSection(vm: AppViewModel, id: String, modifier: Modifier = Modifier) {
     // Collecting here keeps console updates from recomposing the hero and command bar.
-    val lines by vm.lines(id).collectAsStateWithLifecycle()
+    // The snapshot is only copied when the version changes (once per frame at most).
+    val version by vm.consoleVersion(id).collectAsStateWithLifecycle()
+    val lines = remember(version) { vm.consoleSnapshot(id) }
     ConsoleView(lines = lines, onClear = { vm.clearConsole(id) }, modifier = modifier)
 }
 
@@ -616,7 +618,7 @@ private fun ConsoleView(
                             .fillMaxSize()
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                     ) {
-                        items(lines, key = { it.id }) { line ->
+                        items(lines, key = { it.id }, contentType = { 0 }) { line ->
                             Text(
                                 text = line.text,
                                 color = when {

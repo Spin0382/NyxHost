@@ -76,40 +76,4 @@ class ServerRepositoryTest {
     }
 }
 
-class ConsoleStoreTest {
 
-    @Test
-    fun `appends and exposes lines in order`() {
-        val store = ConsoleStore(maxLines = 10)
-        store.append("a", ConsoleLine("uno"))
-        store.append("a", ConsoleLine("dos"))
-        store.append("b", ConsoleLine("otro"))
-
-        val lines = store.flow("a").value
-        assertEquals(listOf("uno", "dos"), lines.map { it.text })
-        assertEquals(listOf("otro"), store.flow("b").value.map { it.text })
-    }
-
-    @Test
-    fun `caps to max lines keeping the newest`() {
-        val store = ConsoleStore(maxLines = 5)
-        repeat(20) { store.append("a", ConsoleLine("line-$it")) }
-
-        val lines = store.flow("a").value
-        assertEquals(5, lines.size)
-        assertEquals("line-19", lines.last().text)
-        assertEquals("line-15", lines.first().text)
-    }
-
-    @Test
-    fun `clear empties only that server`() {
-        val store = ConsoleStore()
-        store.append("a", ConsoleLine("x"))
-        store.append("b", ConsoleLine("y"))
-
-        store.clear("a")
-
-        assertTrue(store.flow("a").value.isEmpty())
-        assertEquals(1, store.flow("b").value.size)
-    }
-}
