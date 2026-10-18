@@ -348,6 +348,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPlayitInstalled() = app.playit.refreshInstalled()
 
+    fun refreshPlayitStatus() = app.playit.refreshStatus()
+
     /** Installs playit if needed and starts the tunnel for the server's port. */
     fun startTunnel(id: String) {
         val config = find(id)

@@ -360,10 +360,26 @@ class PlayitManager(
 
     private suspend fun pollStatus(serverId: String, process: Process) {
         // Bind the loop to its own daemon: stop+start must not leave a second poller.
+        var stablePolls = 0
         while (daemon === process) {
             val out = runCli("status")
             if (out.isNotBlank()) applyStatus(serverId, out)
-            delay(if (_state.value.configured) 15_000 else 5_000)
+            val state = _state.value
+            stablePolls = if (state.configured && state.address != null) stablePolls + 1 else 0
+            delay(PollPolicy.intervalMs(state.configured, state.address != null, stablePolls))
+        }
+    }
+
+    /**
+     * One extra status probe, e.g. when the tunnel sheet becomes visible. Same parsing and
+     * console output as the periodic loop; it only makes the visible state fresher.
+     */
+    fun refreshStatus() {
+        val process = daemon ?: return
+        val serverId = _state.value.serverId ?: return
+        scope.launch {
+            val out = runCli("status")
+            if (out.isNotBlank() && daemon === process) applyStatus(serverId, out)
         }
     }
 

@@ -137,7 +137,11 @@ fun TunnelSheet(
     val context = LocalContext.current
     var showRelinkConfirm by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { vm.refreshPlayitInstalled() } }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { vm.refreshPlayitInstalled() }
+        // Fetches a fresh status on open so the slower background cadence is not perceived.
+        vm.refreshPlayitStatus()
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
