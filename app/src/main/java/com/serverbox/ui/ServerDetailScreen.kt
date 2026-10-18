@@ -1,0 +1,703 @@
+package com.serverbox.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.serverbox.data.ConsoleLine
+import com.serverbox.model.GameType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val PillShape = RoundedCornerShape(50)
+private val OnlineGreen = Color(0xFF63E27B)
+private val OfflineGray = Color(0xFF6C736C)
+private val StopRed = Color(0xFFB3453C)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ServerDetailScreen(
+    vm: AppViewModel,
+    id: String,
+    onBack: () -> Unit,
+    onOpenFiles: (String) -> Unit,
+    onOpenSettings: (String) -> Unit,
+) {
+    val servers by vm.servers.collectAsStateWithLifecycle()
+    val runningMap by vm.running.collectAsStateWithLifecycle()
+    val fsRevision by vm.fsRevision.collectAsStateWithLifecycle()
+    val install by vm.install.collectAsStateWithLifecycle()
+    val installServerId by vm.installServerId.collectAsStateWithLifecycle()
+    var showDelete by rememberSaveable { mutableStateOf(false) }
+    var showTunnel by rememberSaveable { mutableStateOf(false) }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) vm.importFromUri(id, uri)
+    }
+
+    val config = servers.firstOrNull { it.id == id }
+    if (config == null) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+
+    val isRunning = runningMap[id] == true
+    val installed = remember(id, fsRevision) { vm.isServerInstalled(id) }
+    val isInstalling = installServerId == id &&
+        (install is AppViewModel.InstallState.Running || install is AppViewModel.InstallState.Failed)
+    val needsDownload = !installed
+    val context = LocalContext.current
+    var showBatteryPrompt by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(isRunning) {
+        if (isRunning && !vm.batteryPromptSeen()) showBatteryPrompt = true
+    }
+
+    var dirSizeLabel by remember(id, fsRevision) { mutableStateOf("") }
+    LaunchedEffect(id, fsRevision) {
+        val bytes = withContext(Dispatchers.IO) { vm.dirSize(id) }
+        dirSizeLabel = formatBytes(bytes)
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        config.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showTunnel = true }) {
+                        Icon(
+                            Icons.Default.Public,
+                            contentDescription = "Túnel",
+                        )
+                    }
+                    IconButton(onClick = { onOpenFiles(id) }) {
+                        Icon(
+                            Icons.Outlined.FolderOpen,
+                            contentDescription = "Archivos del servidor",
+                        )
+                    }
+                    IconButton(onClick = { onOpenSettings(id) }) {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Ajustes del servidor",
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .imePadding()
+                .padding(horizontal = 12.dp),
+        ) {
+            ServerHero(
+                config = config,
+                isRunning = isRunning,
+                canDownload = needsDownload,
+                downloadEnabled = !isInstalling,
+                onToggle = { if (isRunning) vm.stop(id) else vm.start(id) },
+                onDownload = { vm.downloadServer(id) },
+                onImport = { importLauncher.launch(arrayOf("*/*")) },
+                onDelete = { showDelete = true },
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            InfoCard(
+                software = if (config.type == GameType.MINECRAFT) config.flavor.label else "Terraria",
+                port = config.port,
+                size = if (dirSizeLabel.isEmpty()) "…" else dirSizeLabel,
+                extra = if (config.type == GameType.MINECRAFT) "${config.memoryMb} MB RAM" else "",
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            if (isInstalling) {
+                InstallProgressCard(
+                    state = install,
+                    onRetry = { vm.downloadServer(id) },
+                )
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(10.dp))
+            } else {
+                ConsoleSection(
+                    vm = vm,
+                    id = id,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                CommandBar(
+                    enabled = isRunning,
+                    onSend = { command -> vm.sendCommand(id, command) },
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+
+    if (showDelete) {
+        AlertDialog(
+            onDismissRequest = { showDelete = false },
+            title = { Text("Eliminar \"${config.name}\"?") },
+            text = { Text("Se borrará la carpeta del servidor, su mundo y sus archivos. Esta acción no se puede deshacer.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDelete = false
+                        vm.delete(id)
+                        onBack()
+                    },
+                ) {
+                    Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDelete = false }) { Text("Cancelar") }
+            },
+        )
+    }
+
+    if (showTunnel) {
+        TunnelSheet(
+            vm = vm,
+            onDismiss = { showTunnel = false },
+            initialServerId = id,
+        )
+    }
+
+    if (showBatteryPrompt) {
+        BatteryOptimizationDialog(
+            onAllow = {
+                openBatterySettings(context)
+                vm.markBatteryPromptSeen()
+                showBatteryPrompt = false
+            },
+            onDismiss = {
+                vm.markBatteryPromptSeen()
+                showBatteryPrompt = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun BatteryOptimizationDialog(onAllow: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Mantén el servidor activo") },
+        text = {
+            Text(
+                "Para que el servidor siga funcionando en segundo plano, desactiva la " +
+                    "optimización de batería para ServerBox en los ajustes del sistema.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onAllow) {
+                Text("DESACTIVAR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Ahora no") }
+        },
+    )
+}
+
+private fun openBatterySettings(context: Context) {
+    val request = Intent(
+        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+        Uri.parse("package:${context.packageName}"),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val opened = runCatching { context.startActivity(request) }.isSuccess
+    if (!opened) {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+}
+
+/** Server header: status, logo, name and the one primary + few secondary actions. */
+@Composable
+private fun ServerHero(
+    config: com.serverbox.model.ServerConfig,
+    isRunning: Boolean,
+    canDownload: Boolean,
+    downloadEnabled: Boolean,
+    onToggle: () -> Unit,
+    onDownload: () -> Unit,
+    onImport: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (isRunning) OnlineGreen else OfflineGray),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isRunning) "EN LÍNEA" else "FUERA DE LÍNEA",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LogoTile(logoRes = serverLogoRes(config), size = 56.dp, highlighted = isRunning)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = config.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = buildString {
+                            if (config.type == GameType.MINECRAFT) {
+                                append(config.flavor.label)
+                                if (config.mcVersion.isNotBlank()) {
+                                    append(" ")
+                                    append(config.mcVersion)
+                                }
+                            } else {
+                                append("Terraria")
+                            }
+                            append(" · Máx. ${config.maxPlayers} jugadores")
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = onToggle,
+                    shape = PillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isRunning) StopRed else MaterialTheme.colorScheme.primary,
+                        contentColor = if (isRunning) Color(0xFF1A0806) else MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isRunning) "DETENER" else "INICIAR",
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                if (canDownload) {
+                    HeroIconButton(
+                        icon = Icons.Default.FileDownload,
+                        description = "Descargar servidor",
+                        enabled = downloadEnabled,
+                        onClick = onDownload,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                HeroIconButton(
+                    icon = Icons.Default.Upload,
+                    description = "Importar archivo",
+                    onClick = onImport,
+                )
+                Spacer(Modifier.width(8.dp))
+                HeroIconButton(
+                    icon = Icons.Default.Delete,
+                    description = "Eliminar servidor",
+                    onClick = onDelete,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Icon(
+            icon,
+            contentDescription = description,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun InfoCard(software: String, port: Int, size: String, extra: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Stat("Software", software)
+                Stat("Puerto local", port.toString())
+                Stat("Tamaño", size)
+            }
+            if (extra.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = extra,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String) {
+    Column {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ConsoleSection(vm: AppViewModel, id: String, modifier: Modifier = Modifier) {
+    // Collecting here keeps console updates from recomposing the hero and command bar.
+    val lines by vm.lines(id).collectAsStateWithLifecycle()
+    ConsoleView(lines = lines, onClear = { vm.clearConsole(id) }, modifier = modifier)
+}
+
+@Composable
+private fun ConsoleView(
+    lines: List<ConsoleLine>,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+
+    // Auto-follow only changes when the user actually scrolls. Appending output also
+    // changes the layout (and canScrollForward), so observing the layout directly
+    // would wrongly disable following as soon as a new line arrives.
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        var lastIndex = listState.firstVisibleItemIndex
+        var lastOffset = listState.firstVisibleItemScrollOffset
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) ->
+                val movedBack = index < lastIndex || (index == lastIndex && offset < lastOffset)
+                when {
+                    // Content is only appended, so moving backward means the user scrolled up.
+                    movedBack -> follow = false
+                    !listState.canScrollForward -> follow = true
+                }
+                lastIndex = index
+                lastOffset = offset
+            }
+    }
+    // Stable ids keep the key changing even when the ring buffer is full.
+    LaunchedEffect(lines.lastOrNull()?.id, follow) {
+        if (follow && lines.isNotEmpty()) {
+            listState.scrollToItem(lines.lastIndex)
+        }
+    }
+    LaunchedEffect(lines.isEmpty()) {
+        if (lines.isEmpty()) follow = true
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF0D0F0D),
+        border = BorderStroke(1.dp, Color(0xFF2E332E)),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "CONSOLA",
+                    color = Color(0xFF8A968A),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = {
+                        follow = true
+                        onClear()
+                    },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        Icons.Default.Clear,
+                        contentDescription = "Limpiar consola",
+                        tint = Color(0xFF8A968A),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                if (lines.isEmpty()) {
+                    Text(
+                        "La consola está vacía.\nArranca el servidor para ver la salida.",
+                        color = Color(0xFF78877A),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(20.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        items(lines, key = { it.id }) { line ->
+                            Text(
+                                text = line.text,
+                                color = when {
+                                    line.isError -> Color(0xFFFFB4AB)
+                                    line.isSystem -> Color(0xFF63E27B)
+                                    else -> Color(0xFFD5DBD3)
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                    if (!follow) {
+                        FilledIconButton(
+                            onClick = { follow = true },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(12.dp)
+                                .size(34.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Ir al final de la consola",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommandBar(enabled: Boolean, onSend: (String) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val submit = {
+        if (text.isNotBlank()) {
+            onSend(text)
+            text = ""
+        }
+        Unit
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            enabled = enabled,
+            placeholder = { Text(if (enabled) "Comando…" else "Servidor detenido") },
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { submit() }),
+        )
+        FilledIconButton(
+            onClick = { submit() },
+            enabled = enabled,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar comando")
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1024.0 * 1024 * 1024))
+    bytes >= 1L shl 20 -> "%.1f MB".format(bytes / (1024.0 * 1024))
+    bytes >= 1L shl 10 -> "%.0f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}

@@ -1,0 +1,914 @@
+package com.serverbox.ui
+
+import androidx.annotation.DrawableRes
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.serverbox.R
+import com.serverbox.model.GameType
+import com.serverbox.model.ServerConfig
+import com.serverbox.model.ServerFlavor
+
+private const val LATEST = "Última"
+
+private val CardShape = RoundedCornerShape(22.dp)
+private val PillShape = RoundedCornerShape(50)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SetupWizard(vm: AppViewModel, onFinished: () -> Unit) {
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var gameIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var flavorName by rememberSaveable { mutableStateOf(ServerFlavor.PAPER.name) }
+    var version by rememberSaveable { mutableStateOf(LATEST) }
+    var terrariaBuild by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var players by rememberSaveable { mutableStateOf("20") }
+    var memory by rememberSaveable { mutableFloatStateOf(1024f) }
+    var motd by rememberSaveable { mutableStateOf("") }
+    var seed by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var gameMode by rememberSaveable { mutableStateOf("survival") }
+    var mcDifficulty by rememberSaveable { mutableStateOf("easy") }
+    var pvp by rememberSaveable { mutableStateOf(true) }
+    var onlineMode by rememberSaveable { mutableStateOf(false) }
+    var terrariaSize by rememberSaveable { mutableIntStateOf(2) }
+    var terrariaDifficulty by rememberSaveable { mutableIntStateOf(0) }
+
+    val install by vm.install.collectAsStateWithLifecycle()
+
+    val isMinecraft = gameIndex == 0
+    val flavor = ServerFlavor.valueOf(flavorName)
+    val installing = install is AppViewModel.InstallState.Running
+
+    BackHandler(enabled = step > 0 && !installing) { step-- }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 12.dp, end = 20.dp, top = 10.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (step > 0 && !installing) {
+                IconButton(onClick = { step-- }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                }
+            }
+            Text(
+                "Setup guiado",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+        ) {
+            Spacer(Modifier.height(10.dp))
+            StepIndicator(current = step + 1, total = 3)
+            Spacer(Modifier.height(20.dp))
+
+            when (step) {
+                0 -> GameStep(selected = gameIndex, onSelect = { gameIndex = it })
+                1 -> ConfigStep(
+                    isMinecraft = isMinecraft,
+                    flavor = flavor,
+                    onFlavor = {
+                        flavorName = it.name
+                        version = LATEST
+                    },
+                    name = name,
+                    onName = { name = it },
+                    players = players,
+                    onPlayers = { players = it },
+                    memory = memory,
+                    onMemory = { memory = it },
+                    motd = motd,
+                    onMotd = { motd = it },
+                    seed = seed,
+                    onSeed = { seed = it },
+                    password = password,
+                    onPassword = { password = it },
+                    gameMode = gameMode,
+                    onGameMode = { gameMode = it },
+                    mcDifficulty = mcDifficulty,
+                    onMcDifficulty = { mcDifficulty = it },
+                    pvp = pvp,
+                    onPvp = { pvp = it },
+                    onlineMode = onlineMode,
+                    onOnlineMode = { onlineMode = it },
+                    terrariaSize = terrariaSize,
+                    onTerrariaSize = { terrariaSize = it },
+                    terrariaDifficulty = terrariaDifficulty,
+                    onTerrariaDifficulty = { terrariaDifficulty = it },
+                )
+                2 -> VersionStep(
+                    vm = vm,
+                    isMinecraft = isMinecraft,
+                    flavor = flavor,
+                    version = version,
+                    onVersion = { version = it },
+                    terrariaBuild = terrariaBuild,
+                    onTerrariaBuild = { terrariaBuild = it },
+                    install = install,
+                    onInstall = {
+                        val config = ServerConfig.create(
+                            name = name.ifBlank { "Mi servidor" },
+                            type = if (isMinecraft) GameType.MINECRAFT else GameType.TERRARIA,
+                            memoryMb = memory.toInt(),
+                            maxPlayers = players.toIntOrNull() ?: 20,
+                            flavor = flavor,
+                            mcVersion = version.takeIf { it != LATEST } ?: "",
+                            terrariaBuild = terrariaBuild,
+                            motd = motd,
+                            seed = seed,
+                            password = password,
+                            gameMode = gameMode,
+                            difficulty = mcDifficulty,
+                            pvp = pvp,
+                            onlineMode = onlineMode,
+                            terrariaWorldSize = terrariaSize,
+                            terrariaDifficulty = terrariaDifficulty,
+                        )
+                        vm.runSetup(config) {
+                            vm.finishSetup()
+                            onFinished()
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (step < 2) {
+                Button(
+                    onClick = { step++ },
+                    enabled = step != 0 || gameIndex >= 0,
+                    shape = PillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                ) {
+                    Text(
+                        "SIGUIENTE  →",
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                    )
+                }
+            }
+            if (!installing) {
+                TextButton(onClick = { vm.skipSetup() }) {
+                    Text("Omitir por ahora", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepIndicator(current: Int, total: Int) {
+    Text(
+        "PASO $current DE $total",
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 2.sp,
+        style = MaterialTheme.typography.labelLarge,
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(total) { index ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(5.dp)
+                    .clip(PillShape)
+                    .background(
+                        if (index < current) MaterialTheme.colorScheme.primary
+                        else Color(0xFF232623),
+                    ),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GameStep(selected: Int, onSelect: (Int) -> Unit) {
+    Text(
+        "¿Qué servidor quieres hostear?",
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "Lanza servidores directamente desde tu Android.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(18.dp))
+    GameCard(
+        title = "Minecraft",
+        subtitle = "Java Edition · Paper, Purpur, Fabric, Forge…",
+        iconRes = R.drawable.ic_minecraft,
+        selected = selected == 0,
+        onClick = { onSelect(0) },
+    )
+    Spacer(Modifier.height(12.dp))
+    GameCard(
+        title = "Terraria",
+        subtitle = "Servidor dedicado oficial · Puerto 7777",
+        iconRes = R.drawable.ic_terraria,
+        selected = selected == 1,
+        onClick = { onSelect(1) },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GameCard(
+    title: String,
+    subtitle: String,
+    @DrawableRes iconRes: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Card(
+        onClick = onClick,
+        shape = CardShape,
+        border = if (selected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        },
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) Color(0xFF0F2213)
+            else MaterialTheme.colorScheme.surface,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .padding(4.dp),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            RadioDot(selected = selected)
+        }
+    }
+}
+
+@Composable
+private fun RadioDot(selected: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+            .border(
+                width = 1.5.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outline,
+                shape = CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onPrimary),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ConfigStep(
+    isMinecraft: Boolean,
+    flavor: ServerFlavor,
+    onFlavor: (ServerFlavor) -> Unit,
+    name: String,
+    onName: (String) -> Unit,
+    players: String,
+    onPlayers: (String) -> Unit,
+    memory: Float,
+    onMemory: (Float) -> Unit,
+    motd: String,
+    onMotd: (String) -> Unit,
+    seed: String,
+    onSeed: (String) -> Unit,
+    password: String,
+    onPassword: (String) -> Unit,
+    gameMode: String,
+    onGameMode: (String) -> Unit,
+    mcDifficulty: String,
+    onMcDifficulty: (String) -> Unit,
+    pvp: Boolean,
+    onPvp: (Boolean) -> Unit,
+    onlineMode: Boolean,
+    onOnlineMode: (Boolean) -> Unit,
+    terrariaSize: Int,
+    onTerrariaSize: (Int) -> Unit,
+    terrariaDifficulty: Int,
+    onTerrariaDifficulty: (Int) -> Unit,
+) {
+    Text(
+        "Configura tu servidor",
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "Dale nombre y ajusta el mundo. Podrás cambiarlo luego desde los archivos.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(18.dp))
+
+    FieldLabel("Nombre del servidor")
+    DarkField(
+        value = name,
+        onValueChange = onName,
+        placeholder = "ej. Mundo Supervivencia",
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    Spacer(Modifier.height(6.dp))
+    FieldLabel("Sugerencias")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("Survival World", "Creative Hub", "SMP Server", "Mini Games", "Modded World")
+            .forEach { suggestion ->
+                PillChip(text = suggestion, selected = false, onClick = { onName(suggestion) })
+            }
+    }
+
+    if (isMinecraft) {
+        Spacer(Modifier.height(14.dp))
+        FieldLabel("Software del servidor")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ServerFlavor.entries.forEach { option ->
+                FlavorChip(
+                    flavor = option,
+                    selected = option == flavor,
+                    onClick = { onFlavor(option) },
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+    FieldLabel("Jugadores máx.")
+    DarkField(
+        value = players,
+        onValueChange = onPlayers,
+        placeholder = "20",
+        numeric = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    Spacer(Modifier.height(14.dp))
+    FieldLabel("MOTD · mensaje del día (opcional)")
+    DarkField(
+        value = motd,
+        onValueChange = onMotd,
+        placeholder = "¡Bienvenidos!",
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    if (isMinecraft) {
+        Spacer(Modifier.height(14.dp))
+        FieldLabel("Modo de juego")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ServerConfig.MC_GAMEMODES.forEach { mode ->
+                PillChip(
+                    text = mode.replaceFirstChar { it.uppercase() },
+                    selected = gameMode == mode,
+                    onClick = { onGameMode(mode) },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        FieldLabel("Dificultad")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ServerConfig.MC_DIFFICULTIES.forEach { level ->
+                PillChip(
+                    text = level.replaceFirstChar { it.uppercase() },
+                    selected = mcDifficulty == level,
+                    onClick = { onMcDifficulty(level) },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        ToggleRow("PvP entre jugadores", pvp, onPvp)
+        ToggleRow("Modo online (cuentas premium)", onlineMode, onOnlineMode)
+
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FieldLabel("Memoria JVM")
+            Text(
+                "${(memory / 1024f).let { "%.1f".format(it) }} GB",
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        Slider(
+            value = memory,
+            onValueChange = onMemory,
+            valueRange = 256f..4096f,
+            steps = 14,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = Color(0xFF232623),
+            ),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillChip(text = "Bajo · 0.5 GB", selected = memory == 512f, onClick = { onMemory(512f) })
+            PillChip(text = "Recomendado · 1 GB", selected = memory == 1024f, onClick = { onMemory(1024f) })
+            PillChip(text = "Alto · 2 GB", selected = memory == 2048f, onClick = { onMemory(2048f) })
+        }
+    } else {
+        Spacer(Modifier.height(14.dp))
+        FieldLabel("Tamaño del mundo")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ServerConfig.TERRARIA_SIZES.forEachIndexed { index, label ->
+                PillChip(
+                    text = label,
+                    selected = terrariaSize == index + 1,
+                    onClick = { onTerrariaSize(index + 1) },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        FieldLabel("Dificultad")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ServerConfig.TERRARIA_DIFFICULTIES.forEachIndexed { index, label ->
+                PillChip(
+                    text = label,
+                    selected = terrariaDifficulty == index,
+                    onClick = { onTerrariaDifficulty(index) },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        FieldLabel("Contraseña (opcional)")
+        DarkField(
+            value = password,
+            onValueChange = onPassword,
+            placeholder = "sin contraseña",
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    Spacer(Modifier.height(14.dp))
+    FieldLabel("Semilla del mundo (opcional)")
+    DarkField(
+        value = seed,
+        onValueChange = onSeed,
+        placeholder = "aleatoria",
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+            ),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun VersionStep(
+    vm: AppViewModel,
+    isMinecraft: Boolean,
+    flavor: ServerFlavor,
+    version: String,
+    onVersion: (String) -> Unit,
+    terrariaBuild: String,
+    onTerrariaBuild: (String) -> Unit,
+    install: AppViewModel.InstallState,
+    onInstall: () -> Unit,
+) {
+    var mcVersions by remember { mutableStateOf<List<String>?>(null) }
+    val releases = vm.terrariaReleases()
+    val selectedBuild = terrariaBuild.ifBlank { releases.first().build }
+
+    LaunchedEffect(flavor) {
+        if (isMinecraft) {
+            mcVersions = null
+            mcVersions = vm.fetchMcVersions(flavor)
+        }
+    }
+
+    Text(
+        "Elige tu versión",
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        if (isMinecraft) "La configuramos por ti en el primer arranque."
+        else "Servidor dedicado oficial de Re-Logic.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(18.dp))
+
+    if (isMinecraft) {
+        val loaded = mcVersions
+        when {
+            loaded == null -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Consultando versiones de ${flavor.label}…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            loaded.isEmpty() -> {
+                Text(
+                    "No se pudieron cargar las versiones (¿sin conexión?). " +
+                        "Se usará la última versión estable.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            else -> {
+                FeaturedCard(
+                    title = "Minecraft ${loaded.first()}",
+                    subtitle = "Última versión, recomendada",
+                    selected = version == LATEST,
+                    onClick = { onVersion(LATEST) },
+                )
+                Spacer(Modifier.height(14.dp))
+                FieldLabel("Elegir otra versión")
+                Spacer(Modifier.height(8.dp))
+                VersionGrid(
+                    options = loaded.drop(1),
+                    selected = version,
+                    onSelect = onVersion,
+                )
+            }
+        }
+    } else {
+        VersionGrid(
+            options = releases.map { it.label },
+            selected = releases.firstOrNull { it.build == selectedBuild }?.label ?: "",
+            onSelect = { label ->
+                releases.firstOrNull { it.label == label }?.let { onTerrariaBuild(it.build) }
+            },
+        )
+    }
+
+    Spacer(Modifier.height(24.dp))
+
+    when (install) {
+        AppViewModel.InstallState.Idle ->
+            InstallButton(onClick = onInstall, label = "INSTALAR  →")
+        else ->
+            InstallProgressCard(
+                state = install,
+                title = "Instalando tu servidor",
+                container = false,
+                onRetry = onInstall,
+            )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InstallButton(onClick: () -> Unit, label: String) {
+    Button(
+        onClick = onClick,
+        shape = PillShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp),
+    ) {
+        Text(label, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FeaturedCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Card(
+        onClick = onClick,
+        shape = CardShape,
+        border = BorderStroke(
+            if (selected) 2.dp else 1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        ),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) Color(0xFF0F2213) else MaterialTheme.colorScheme.surface,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            RadioDot(selected = selected)
+        }
+    }
+}
+
+@Composable
+private fun VersionGrid(options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        options.chunked(3).forEach { rowItems ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                rowItems.forEach { option ->
+                    VersionButton(
+                        text = option,
+                        selected = option == selected,
+                        onClick = { onSelect(option) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VersionButton(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outline,
+                shape = RoundedCornerShape(14.dp),
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DarkField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    numeric: Boolean = false,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        singleLine = true,
+        keyboardOptions = if (numeric) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            cursorColor = MaterialTheme.colorScheme.primary,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PillChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = PillShape,
+        border = BorderStroke(
+            if (selected) 1.5.dp else 1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        ),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}

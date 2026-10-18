@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ServerBox</string>
+    <string name="notif_channel_name">Servidores en ejecución</string>
+    <string name="notif_channel_desc">Aviso mientras un servidor está corriendo en segundo plano</string>
+    <string name="notif_title">Servidor en ejecución</string>
+    <string name="action_stop">Detener</string>
+</resources>
