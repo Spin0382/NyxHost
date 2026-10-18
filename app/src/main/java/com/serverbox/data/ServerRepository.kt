@@ -14,7 +14,7 @@ class ServerRepository(private val root: File) {
     private val indexFile = File(root, "servers.json")
     private val lock = Any()
     private val json = Json {
-        prettyPrint = true
+        // No prettyPrint: the index is machine-only and rewriting it is on the hot path.
         ignoreUnknownKeys = true
     }
 
@@ -41,11 +41,13 @@ class ServerRepository(private val root: File) {
         persist(next)
     }
 
-    fun delete(id: String) = synchronized(lock) {
-        val current = cache ?: load()
-        persist(current.filterNot { it.id == id })
+    fun delete(id: String) {
+        synchronized(lock) {
+            val current = cache ?: load()
+            persist(current.filterNot { it.id == id })
+        }
+        // Walking a world directory must not block reads of the index.
         deleteRecursively(File(root, id))
-        Unit
     }
 
     fun rootDirFor(id: String): File = File(root, id).apply { mkdirs() }
@@ -60,7 +62,13 @@ class ServerRepository(private val root: File) {
 
     private fun persist(list: List<ServerConfig>) {
         cache = list
-        indexFile.writeText(json.encodeToString(list))
+        // Write-then-rename: a kill mid-write must not leave a truncated index behind.
+        val tmp = File(root, "servers.json.tmp")
+        tmp.writeText(json.encodeToString(list))
+        if (!tmp.renameTo(indexFile)) {
+            indexFile.writeText(json.encodeToString(list))
+            tmp.delete()
+        }
     }
 
     private fun deleteRecursively(file: File) {

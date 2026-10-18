@@ -575,22 +575,34 @@ class PlayitManager(
             }
         }
         val total = connection.contentLengthLong
+        var done = 0L
         try {
             connection.inputStream.use { input ->
                 tmp.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
-                    var done = 0L
+                    var lastPercent = -1
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         done += read
-                        if (total > 0) onProgress(done.toFloat() / total)
+                        if (total > 0) {
+                            // One callback per integer percent instead of one per 64 KB.
+                            val percent = (done * 100 / total).toInt()
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                onProgress(done.toFloat() / total)
+                            }
+                        }
                     }
                 }
             }
         } finally {
             connection.disconnect()
+        }
+        if (total > 0 && done != total) {
+            tmp.delete()
+            throw IllegalStateException("Descarga incompleta: $done/$total bytes")
         }
         if (dest.exists()) dest.delete()
         if (!tmp.renameTo(dest)) {

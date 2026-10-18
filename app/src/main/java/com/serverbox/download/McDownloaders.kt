@@ -87,8 +87,10 @@ object McDownloaders {
     }
 
     private fun purpur(requested: String, dir: File, onProgress: (String, Float) -> Unit) {
-        val version = requested.takeIf { it.isNotBlank() && purpurVersions().contains(it) }
-            ?: purpurVersions().firstOrNull()
+        // One API call instead of two: the old chain fetched the version list twice.
+        val available = purpurVersions()
+        val version = requested.takeIf { it.isNotBlank() && available.contains(it) }
+            ?: available.firstOrNull()
             ?: throw IllegalStateException("No hay versiones publicadas de Purpur")
         val latest = json.parseToJsonElement(get("https://api.purpurmc.org/v2/purpur/$version/latest"))
             .jsonObject.getValue("build").jsonPrimitive.int
@@ -222,9 +224,16 @@ object McDownloaders {
             .redirectErrorStream(true)
         env.forEach { (key, value) -> builder.environment()[key] = value }
         val process = builder.start()
+        var lastEmit = 0L
         process.inputStream.bufferedReader().useLines { lines ->
             lines.forEach { line ->
-                if (line.isNotBlank()) onProgress(line.take(90), 0.9f)
+                // The Forge installer prints dozens of lines per second; the label only
+                // needs to feel alive, so it is emitted at most every 250 ms.
+                val now = System.currentTimeMillis()
+                if (line.isNotBlank() && now - lastEmit >= 250) {
+                    lastEmit = now
+                    onProgress(line.take(90), 0.9f)
+                }
             }
         }
         val code = process.waitFor()
@@ -280,18 +289,26 @@ object McDownloaders {
         val connection = openConnection(url)
         val total = connection.contentLengthLong
         val digest = if (expectedHash.isNotBlank()) MessageDigest.getInstance(hashAlgorithm) else null
+        var done = 0L
         try {
             connection.inputStream.use { input ->
                 tmp.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
-                    var done = 0L
+                    var lastPercent = -1
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         digest?.update(buffer, 0, read)
                         done += read
-                        if (total > 0) onProgress("", done.toFloat() / total)
+                        if (total > 0) {
+                            // One callback per integer percent instead of one per 64 KB.
+                            val percent = (done * 100 / total).toInt()
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                onProgress("", done.toFloat() / total)
+                            }
+                        }
                     }
                 }
             }
@@ -300,6 +317,11 @@ object McDownloaders {
             throw IllegalStateException("Descarga fallida: ${e.message}", e)
         } finally {
             connection.disconnect()
+        }
+        // Truncated responses used to be renamed into place and only failed much later.
+        if (total > 0 && done != total) {
+            tmp.delete()
+            throw IllegalStateException("Descarga incompleta: ${done}/${total} bytes")
         }
         if (digest != null) {
             val actual = digest.digest().joinToString("") { "%02x".format(it) }

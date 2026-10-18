@@ -82,12 +82,24 @@ class TerrariaInstaller(private val cacheDir: File) {
 
     private fun cachedZip(version: Release): File? {
         val cached = File(cacheDir, version.zipName)
-        return cached.takeIf { it.isFile && it.length() > 0 }
+        if (!cached.isFile || cached.length() == 0L) return null
+        val marker = File(cacheDir, version.zipName + COMPLETE_SUFFIX)
+        if (marker.isFile) return cached
+        // Cache written by an older app version: accept it only if the zip actually opens
+        // (a truncated zip fails to read its central directory).
+        return runCatching {
+            java.util.zip.ZipFile(cached).use { }
+            marker.writeText("ok")
+            cached
+        }.getOrNull()
     }
 
     private fun downloadZip(version: Release, onProgress: (String, Float) -> Unit): File {
         cacheDir.mkdirs()
         val target = File(cacheDir, version.zipName)
+        val marker = File(cacheDir, version.zipName + COMPLETE_SUFFIX)
+        val tmp = File(cacheDir, version.zipName + ".part")
+        marker.delete()
         val connection = (URL(version.zipUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20_000
             readTimeout = 120_000
@@ -100,26 +112,49 @@ class TerrariaInstaller(private val cacheDir: File) {
             }
         }
         val total = connection.contentLengthLong
+        var done = 0L
         try {
             connection.inputStream.use { input ->
-                target.outputStream().use { output ->
+                tmp.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
-                    var done = 0L
+                    var lastPercent = -1
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         done += read
-                        onProgress(version.zipName, if (total > 0) done.toFloat() / total else 0f)
+                        if (total > 0) {
+                            val percent = (done * 100 / total).toInt()
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                onProgress(version.zipName, done.toFloat() / total)
+                            }
+                        }
                     }
                 }
             }
         } catch (e: Exception) {
-            target.delete()
+            tmp.delete()
             throw InstallException("Descarga de Terraria fallida: ${e.message}", e)
         } finally {
             connection.disconnect()
         }
+        if (total > 0 && done != total) {
+            tmp.delete()
+            throw InstallException("Descarga de Terraria incompleta: $done/$total bytes")
+        }
+        // Download into .part and only then rename: a killed download can never leave a
+        // truncated file under the real name.
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+        marker.writeText("ok")
         return target
+    }
+
+    private companion object {
+        const val COMPLETE_SUFFIX = ".complete"
     }
 }

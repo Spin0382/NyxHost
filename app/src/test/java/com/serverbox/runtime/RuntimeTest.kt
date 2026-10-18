@@ -44,6 +44,30 @@ class PackageIndexTest {
     """.trimIndent()
 
     @Test
+    fun `streams a large index and honours the deadline`() {
+        val builder = StringBuilder()
+        repeat(4000) { i ->
+            builder.append("Package: pkg-$i\n")
+            builder.append("Version: 1.$i\n")
+            builder.append("Description: línea de relleno $i\n")
+            builder.append("Filename: pool/p/pkg-$i/pkg-${i}_1.${i}_aarch64.deb\n")
+            builder.append("Size: ${i + 10}\n")
+            builder.append("\n")
+        }
+        val text = builder.toString()
+
+        val index = PackageIndex.read(text.byteInputStream())
+        assertEquals("pkg-3999", index.get("pkg-3999")?.name)
+        assertEquals(4009L, index.get("pkg-3999")?.size)
+
+        // An expired deadline must abort immediately (slow-mirror guard).
+        val failed = runCatching {
+            PackageIndex.read(text.byteInputStream(), deadline = System.currentTimeMillis() - 1)
+        }
+        assertTrue(failed.exceptionOrNull() is java.io.IOException)
+    }
+
+    @Test
     fun `parses stanzas with depends and filename`() {
         val index = PackageIndex.parse(fixture)
         val pkg = index.get("openjdk-17-headless")

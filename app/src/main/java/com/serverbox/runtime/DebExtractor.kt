@@ -20,6 +20,8 @@ object DebExtractor {
     /** Extracts [deb] into [prefixRoot], returning the relative paths written. */
     fun extract(deb: File, prefixRoot: File): Int {
         var written = 0
+        // Canonicalize the prefix once: doing it per entry costs a realpath syscall each.
+        val rootPath = prefixRoot.canonicalPath
         RandomAccessFile(deb, "r").use { archive ->
             val magic = ByteArray(8)
             archive.readFully(magic)
@@ -32,7 +34,7 @@ object DebExtractor {
                 val start = archive.filePointer
                 if (name.startsWith("data.tar")) {
                     archive.seek(start)
-                    written = extractDataTar(archive, name, prefixRoot)
+                    written = extractDataTar(archive, name, prefixRoot, rootPath)
                     break
                 }
                 archive.seek(start + size + (size and 1)) // entries are even-padded
@@ -41,21 +43,28 @@ object DebExtractor {
         return written
     }
 
-    private fun extractDataTar(archive: RandomAccessFile, name: String, prefixRoot: File): Int {
+    private fun extractDataTar(archive: RandomAccessFile, name: String, prefixRoot: File, rootPath: String): Int {
         val raw = object : InputStream() {
             override fun read(): Int = archive.read()
             override fun read(b: ByteArray, off: Int, len: Int): Int = archive.read(b, off, len)
         }
+        // Buffering matters: XZ/GZIP pull a few bytes per call, and every call went
+        // straight to RandomAccessFile before.
+        val buffered = java.io.BufferedInputStream(raw, 64 * 1024)
         val stream = when {
-            name.endsWith(".xz") -> XZInputStream(raw)
-            name.endsWith(".gz") -> GZIPInputStream(raw)
-            else -> raw
+            name.endsWith(".xz") -> XZInputStream(buffered)
+            name.endsWith(".gz") -> GZIPInputStream(buffered)
+            else -> buffered
         }
-        return stream.use { extractTar(it, prefixRoot) }
+        return stream.use { extractTar(it, prefixRoot, rootPath) }
     }
 
     /** Minimal ustar/GNU tar reader: regular files, directories and symlinks. */
-    internal fun extractTar(input: java.io.InputStream, prefixRoot: File): Int {
+    internal fun extractTar(input: java.io.InputStream, prefixRoot: File): Int =
+        extractTar(input, prefixRoot, prefixRoot.canonicalPath)
+
+    internal fun extractTar(input: java.io.InputStream, prefixRoot: File, rootPath: String): Int {
+        val scratch = ByteArray(8 * 1024)
         var count = 0
         val header = ByteArray(512)
         var longName: String? = null
@@ -71,16 +80,16 @@ object DebExtractor {
 
             if (type == 'L') { // GNU long name carried in the next entry
                 longName = readString(input, size)
-                skipFully(input, padding(size))
+                skipFully(input, padding(size), scratch)
                 continue
             }
             if (type == 'K') { // GNU long link target carried in the next entry
                 longLink = readString(input, size)
-                skipFully(input, padding(size))
+                skipFully(input, padding(size), scratch)
                 continue
             }
             if (type == 'x' || type == 'g') {
-                skipFully(input, size + padding(size))
+                skipFully(input, size + padding(size), scratch)
                 continue
             }
             if (longName != null) {
@@ -93,9 +102,9 @@ object DebExtractor {
             }
             if (prefix.isNotBlank()) name = "$prefix/$name"
 
-            val target = resolve(prefixRoot, name)
+            val target = resolve(prefixRoot, rootPath, name)
             if (target == null) {
-                skipFully(input, size + padding(size))
+                skipFully(input, size + padding(size), scratch)
                 continue
             }
 
@@ -114,7 +123,7 @@ object DebExtractor {
                 else -> {
                     target.parentFile?.mkdirs()
                     copyExactly(input, target.outputStream(), size)
-                    skipFully(input, padding(size))
+                    skipFully(input, padding(size), scratch)
                     if (mode and 0b001_001_001 != 0) target.setExecutable(true, false)
                 }
             }
@@ -124,14 +133,17 @@ object DebExtractor {
     }
 
     /** Maps an archive path onto [prefixRoot]; rejects anything escaping the prefix. */
-    internal fun resolve(prefixRoot: File, entryName: String): File? {
+    internal fun resolve(prefixRoot: File, entryName: String): File? =
+        resolve(prefixRoot, prefixRoot.canonicalPath, entryName)
+
+    internal fun resolve(prefixRoot: File, rootPath: String, entryName: String): File? {
         var rel = entryName.replace('\\', '/')
         while (rel.startsWith("./")) rel = rel.removePrefix("./")
         rel = rel.removePrefix("/")
         if (rel.startsWith(TERMUX_PREFIX)) rel = rel.removePrefix(TERMUX_PREFIX)
         if (rel.isBlank() || rel.split('/').any { it == ".." }) return null
         val target = File(prefixRoot, rel)
-        return if (target.canonicalPath.startsWith(prefixRoot.canonicalPath + File.separator)) target else null
+        return if (target.canonicalPath.startsWith(rootPath + File.separator)) target else null
     }
 
     /** Termux symlinks may point into /data/data/com.termux/files; repoint them to our prefix. */
@@ -165,7 +177,7 @@ object DebExtractor {
         return bytes.decodeToString().substringBefore('\u0000')
     }
 
-    private fun skipFully(input: java.io.InputStream, count: Int) {
+    private fun skipFully(input: java.io.InputStream, count: Int, scratch: ByteArray) {
         var remaining = count.toLong()
         while (remaining > 0) {
             val skipped = input.skip(remaining)
@@ -173,8 +185,10 @@ object DebExtractor {
                 remaining -= skipped
                 continue
             }
-            if (input.read() < 0) break
-            remaining--
+            // One-byte reads here cost a full decompression step per byte.
+            val n = input.read(scratch, 0, minOf(scratch.size.toLong(), remaining).toInt())
+            if (n < 0) break
+            remaining -= n
         }
     }
 

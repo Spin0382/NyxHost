@@ -25,6 +25,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 private const val MAX_VIEW_LINES = 5000
+private const val MAX_TEXT_FILE_BYTES = 5_000_000L
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -203,6 +204,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun readTextFile(id: String, relativePath: String): String {
         val root = repo.rootDirFor(id)
         val file = resolveInside(root, relativePath) ?: return ""
+        // The editor only opens files under 200 KB; anything near this cap is not text
+        // worth materializing.
+        if (file.length() > MAX_TEXT_FILE_BYTES) return ""
         return runCatching { file.readText() }.getOrDefault("")
     }
 

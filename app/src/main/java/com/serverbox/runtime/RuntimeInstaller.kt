@@ -1,6 +1,5 @@
 package com.serverbox.runtime
 
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -220,13 +219,19 @@ class RuntimeInstaller(
         var last: Exception? = null
         val packages = "dists/stable/main/binary-$arch/Packages"
         for (repo in orderedMirrors()) {
-            val text = try {
-                readText("$repo$packages", 30_000)
+            val index = try {
+                val connection = openConnection("$repo$packages")
+                try {
+                    connection.inputStream.use { input ->
+                        PackageIndex.read(input, System.currentTimeMillis() + 30_000)
+                    }
+                } finally {
+                    connection.disconnect()
+                }
             } catch (e: Exception) {
                 last = e
                 continue
             }
-            val index = PackageIndex.parse(text)
             if (index.firstAvailable(candidates) != null) {
                 mirrorFile.parentFile?.mkdirs()
                 runCatching { mirrorFile.writeText(repo) }
@@ -242,28 +247,6 @@ class RuntimeInstaller(
             listOf(saved) + MIRRORS.filter { it != saved }
         } else {
             MIRRORS
-        }
-    }
-
-    private fun readText(url: String, deadlineMs: Long): String {
-        val connection = openConnection(url)
-        try {
-            connection.inputStream.use { input ->
-                val deadline = System.currentTimeMillis() + deadlineMs
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    if (System.currentTimeMillis() > deadline) {
-                        throw SlowMirrorException("El servidor de paquetes tarda demasiado")
-                    }
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    out.write(buffer, 0, read)
-                }
-                return out.toByteArray().decodeToString()
-            }
-        } finally {
-            connection.disconnect()
         }
     }
 

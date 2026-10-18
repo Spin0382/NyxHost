@@ -37,16 +37,39 @@ class PackageIndex(private val packages: Map<String, DebPackage>) {
 
     companion object {
         /** Parses an apt `Packages` file (stanzas separated by blank lines). */
-        fun parse(text: String): PackageIndex {
+        fun parse(text: String): PackageIndex = read(text.byteInputStream())
+
+        /**
+         * Streams an apt `Packages` index straight into the map. The Termux index is a few
+         * MB; reading it whole and splitting with a regex peaked at ~20 MB of heap on a
+         * 2 GB device, so we consume it line by line instead.
+         */
+        fun read(input: java.io.InputStream, deadline: Long = Long.MAX_VALUE): PackageIndex {
             val map = LinkedHashMap<String, DebPackage>()
-            for (stanza in text.split(Regex("\n\\s*\\n"))) {
-                var name = ""
-                var version = ""
-                var filename = ""
-                var size = 0L
-                val depends = ArrayList<String>()
-                for (line in stanza.lines()) {
+            var name = ""
+            var version = ""
+            var filename = ""
+            var size = 0L
+            var depends = ArrayList<String>()
+
+            fun commit() {
+                if (name.isNotBlank() && filename.isNotBlank() && !map.containsKey(name)) {
+                    map[name] = DebPackage(name, version, filename, depends, size)
+                }
+                name = ""
+                version = ""
+                filename = ""
+                size = 0L
+                depends = ArrayList()
+            }
+
+            input.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    if (System.currentTimeMillis() > deadline) {
+                        throw java.io.IOException("El servidor de paquetes tarda demasiado")
+                    }
                     when {
+                        line.isBlank() -> commit()
                         line.startsWith("Package: ") -> name = line.removePrefix("Package: ").trim()
                         line.startsWith("Version: ") -> version = line.removePrefix("Version: ").trim()
                         line.startsWith("Filename: ") -> filename = line.removePrefix("Filename: ").trim()
@@ -55,10 +78,8 @@ class PackageIndex(private val packages: Map<String, DebPackage>) {
                             depends += parseDepends(line.removePrefix("Depends: "))
                     }
                 }
-                if (name.isNotBlank() && filename.isNotBlank() && !map.containsKey(name)) {
-                    map[name] = DebPackage(name, version, filename, depends, size)
-                }
             }
+            commit()
             return PackageIndex(map)
         }
 
