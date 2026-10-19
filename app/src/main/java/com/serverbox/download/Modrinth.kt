@@ -85,19 +85,25 @@ object Modrinth {
         SearchPage(hits, root.getValue("total_hits").jsonPrimitive.int)
     }
 
+    /** Versions for a project; empty [loaders]/[gameVersion] mean "no filter" (modpacks). */
     suspend fun versions(
         slugOrId: String,
-        loaders: List<String>,
-        gameVersion: String,
+        loaders: List<String> = emptyList(),
+        gameVersion: String = "",
     ): List<AddonVersion> = withContext(Dispatchers.IO) {
-        val loaderParam = enc(jsonArrayOf(loaders))
-        val versionParam = if (gameVersion.isBlank()) "" else "&game_versions=${enc(jsonArrayOf(listOf(gameVersion)))}"
-        val url = "$BASE/project/$slugOrId/version?loaders=$loaderParam$versionParam"
+        val params = buildList {
+            if (loaders.isNotEmpty()) add("loaders=" + enc(jsonArrayOf(loaders)))
+            if (gameVersion.isNotBlank()) add("game_versions=" + enc(jsonArrayOf(listOf(gameVersion))))
+        }
+        val url = "$BASE/project/$slugOrId/version" + if (params.isEmpty()) "" else "?" + params.joinToString("&")
         json.parseToJsonElement(Http.get(url)).jsonArray.map { parseVersion(it.jsonObject) }
     }
 
-    suspend fun bestVersion(slugOrId: String, loaders: List<String>, gameVersion: String): AddonVersion? =
-        pickBest(versions(slugOrId, loaders, gameVersion))
+    suspend fun bestVersion(
+        slugOrId: String,
+        loaders: List<String> = emptyList(),
+        gameVersion: String = "",
+    ): AddonVersion? = pickBest(versions(slugOrId, loaders, gameVersion))
 
     /** Prefer newest stable > beta > alpha; ISO-8601 dates compare lexicographically. */
     fun pickBest(list: List<AddonVersion>): AddonVersion? =

@@ -46,21 +46,23 @@ object McDownloaders {
     }
 
     /** Installs the server for [flavor] into [dir]; jar-based flavors save `server.jar`. */
+    /** [loaderVersion] pins the loader like a modpack does (fabric-loader / forge / neoforge). */
     suspend fun install(
         flavor: ServerFlavor,
         mcVersion: String,
         dir: File,
         javaPath: String?,
         onProgress: (String, Float) -> Unit,
+        loaderVersion: String = "",
     ) = withContext(Dispatchers.IO) {
         when (flavor) {
             ServerFlavor.PAPER -> papermc("paper", mcVersion, dir, onProgress)
             ServerFlavor.FOLIA -> papermc("folia", mcVersion, dir, onProgress)
             ServerFlavor.PURPUR -> purpur(mcVersion, dir, onProgress)
             ServerFlavor.VANILLA -> vanilla(mcVersion, dir, onProgress)
-            ServerFlavor.FABRIC -> fabric(mcVersion, dir, onProgress)
-            ServerFlavor.FORGE -> forge(mcVersion, dir, javaPath, onProgress)
-            ServerFlavor.NEOFORGE -> neoforge(mcVersion, dir, javaPath, onProgress)
+            ServerFlavor.FABRIC -> fabric(mcVersion, dir, onProgress, loaderVersion)
+            ServerFlavor.FORGE -> forge(mcVersion, dir, javaPath, onProgress, loaderVersion)
+            ServerFlavor.NEOFORGE -> neoforge(mcVersion, dir, javaPath, onProgress, loaderVersion)
             ServerFlavor.PUMPKIN -> pumpkin(dir, onProgress)
         }
     }
@@ -121,7 +123,7 @@ object McDownloaders {
         )
     }
 
-    private fun fabric(requested: String, dir: File, onProgress: (String, Float) -> Unit) {
+    private fun fabric(requested: String, dir: File, onProgress: (String, Float) -> Unit, loaderHint: String = "") {
         val version = requested.ifBlank {
             json.parseToJsonElement(get("https://meta.fabricmc.net/v2/versions/game"))
                 .jsonArray.map { it.jsonObject }
@@ -129,16 +131,18 @@ object McDownloaders {
                 ?.getValue("version")?.jsonPrimitive?.content
                 ?: throw IllegalStateException("Fabric no publica una versión estable")
         }
-        val loaders = json.parseToJsonElement(get("https://meta.fabricmc.net/v2/versions/loader"))
-            .jsonArray.map { it.jsonObject }
-        val loader = loaders.firstOrNull { it["stable"]?.jsonPrimitive?.boolean == true }
-            ?: loaders.firstOrNull()
-            ?: throw IllegalStateException("No hay builds de Fabric Loader")
+        val loaderVersion = loaderHint.ifBlank {
+            val loaders = json.parseToJsonElement(get("https://meta.fabricmc.net/v2/versions/loader"))
+                .jsonArray.map { it.jsonObject }
+            val loader = loaders.firstOrNull { it["stable"]?.jsonPrimitive?.boolean == true }
+                ?: loaders.firstOrNull()
+                ?: throw IllegalStateException("No hay builds de Fabric Loader")
+            loader.getValue("version").jsonPrimitive.content
+        }
         val installer = json.parseToJsonElement(get("https://meta.fabricmc.net/v2/versions/installer"))
             .jsonArray.map { it.jsonObject }
             .firstOrNull { it["stable"]?.jsonPrimitive?.boolean == true }
             ?: throw IllegalStateException("No hay builds del instalador de Fabric")
-        val loaderVersion = loader.getValue("version").jsonPrimitive.content
         val installerVersion = installer.getValue("version").jsonPrimitive.content
         onProgress("Descargando Fabric $version…", 0f)
         downloadTo(
@@ -148,43 +152,53 @@ object McDownloaders {
         )
     }
 
-    private fun forge(requested: String, dir: File, javaPath: String?, onProgress: (String, Float) -> Unit) {
+    private fun forge(requested: String, dir: File, javaPath: String?, onProgress: (String, Float) -> Unit, forgeHint: String = "") {
         val promos = forgePromotions()
         val mcVersion = requested.ifBlank {
             promos.keys.mapNotNull { forgeMcFromPromo(it) }.maxWithOrNull(versionOrder)
                 ?: throw IllegalStateException("Forge no publica versiones")
         }
-        val forgeVersion = promos["$mcVersion-recommended"]?.jsonPrimitive?.contentOrNull
-            ?: promos["$mcVersion-latest"]?.jsonPrimitive?.contentOrNull
-            ?: throw IllegalStateException("No hay Forge para Minecraft $mcVersion")
+        val forgeVersion = if (forgeHint.isBlank()) {
+            promos["$mcVersion-recommended"]?.jsonPrimitive?.contentOrNull
+                ?: promos["$mcVersion-latest"]?.jsonPrimitive?.contentOrNull
+                ?: throw IllegalStateException("No hay Forge para Minecraft $mcVersion")
+        } else {
+            forgeHint
+        }
+        // Maven artifact ids for Forge always carry the Minecraft prefix (e.g. 1.20.1-47.2.1).
+        val artifact = if ('-' in forgeVersion) forgeVersion else "$mcVersion-$forgeVersion"
         onProgress("Descargando instalador de Forge…", 0f)
         val installer = File(dir, "forge-installer.jar")
         downloadTo(
             installer,
-            "https://maven.minecraftforge.net/net/minecraftforge/forge/$forgeVersion/forge-$forgeVersion-installer.jar",
+            "https://maven.minecraftforge.net/net/minecraftforge/forge/$artifact/forge-$artifact-installer.jar",
             "", onProgress,
         )
         runInstaller(installer, dir, javaPath, onProgress)
         installer.delete()
     }
 
-    private fun neoforge(requested: String, dir: File, javaPath: String?, onProgress: (String, Float) -> Unit) {
-        val raw = json.parseToJsonElement(
-            get("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"),
-        )
-        val versions = (raw as? kotlinx.serialization.json.JsonObject)
-            ?.get("versions")?.jsonArray?.map { it.jsonPrimitive.content }
-            ?: raw.jsonArray.map { it.jsonPrimitive.content }
-        val clean = versions.filterNot { Regex("alpha|beta|rc", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+    private fun neoforge(requested: String, dir: File, javaPath: String?, onProgress: (String, Float) -> Unit, neoHint: String = "") {
         val mc = requested.ifBlank { fillVersions("paper").firstOrNull() ?: "1.21.1" }
-        val parts = mc.split(".")
-        val prefix = if (parts.firstOrNull() == "1" && parts.size > 1) {
-            parts[1] + "." + (parts.getOrNull(2)?.let { "$it." } ?: "")
+        val chosen = if (neoHint.isNotBlank()) {
+            neoHint
         } else {
-            "$mc."
+            val raw = json.parseToJsonElement(
+                get("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"),
+            )
+            val versions = (raw as? kotlinx.serialization.json.JsonObject)
+                ?.get("versions")?.jsonArray?.map { it.jsonPrimitive.content }
+                ?: raw.jsonArray.map { it.jsonPrimitive.content }
+            val clean = versions.filterNot { Regex("alpha|beta|rc", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+            val parts = mc.split(".")
+            val prefix = if (parts.firstOrNull() == "1" && parts.size > 1) {
+                parts[1] + "." + (parts.getOrNull(2)?.let { "$it." } ?: "")
+            } else {
+                "$mc."
+            }
+            clean.filter { it.startsWith(prefix) }.maxWithOrNull(versionOrder)
+                ?: throw IllegalStateException("No hay NeoForge para Minecraft $mc")
         }
-        val chosen = clean.filter { it.startsWith(prefix) }.maxWithOrNull(versionOrder)
-            ?: throw IllegalStateException("No hay NeoForge para Minecraft $mc")
         onProgress("Descargando instalador de NeoForge…", 0f)
         val installer = File(dir, "neoforge-installer.jar")
         downloadTo(

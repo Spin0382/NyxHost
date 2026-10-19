@@ -11,6 +11,7 @@ import com.serverbox.data.AddonFiles
 import com.serverbox.data.ConsoleLine
 import com.serverbox.download.Http
 import com.serverbox.download.McDownloaders
+import com.serverbox.download.ModpackInstaller
 import com.serverbox.download.Modrinth
 import com.serverbox.engine.Engines
 import com.serverbox.model.GameType
@@ -348,15 +349,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Downloads one Modrinth file into the addons folder ([Http] verifies size and SHA-1). */
-    suspend fun installAddonFile(id: String, fileName: String, url: String, sha1: String): String =
+    suspend fun installAddonFile(id: String, fileName: String, url: String, sha1: String): String {
+        val config = find(id) ?: throw IllegalStateException("Servidor no encontrado")
+        val name = downloadAddonFile(config, fileName, url, sha1)
+        console.append(id, ConsoleLine("> Instalado $name", isSystem = true))
+        return name
+    }
+
+    private suspend fun downloadAddonFile(config: ServerConfig, fileName: String, url: String, sha1: String): String =
         withContext(Dispatchers.IO) {
-            val config = find(id) ?: throw IllegalStateException("Servidor no encontrado")
-            val dir = File(repo.rootDirFor(id), addonsDir(config)).apply { mkdirs() }
+            val dir = File(repo.rootDirFor(config.id), addonsDir(config)).apply { mkdirs() }
             val clean = AddonFiles.sanitize(fileName)
             val target = File(dir, AddonFiles.uniqueName(dir.list()?.toSet() ?: emptySet(), clean))
             Http.downloadTo(target, url, sha1, { _, _ -> })
             touchFs()
-            console.append(id, ConsoleLine("> Instalado ${target.name}", isSystem = true))
             target.name
         }
 
@@ -500,21 +506,109 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * One-tap setup: installs the runtime (Termux OpenJDK / Mono) plus the game server
      * files, then registers the server. Progress is surfaced via [install].
      */
-    fun runSetup(config: ServerConfig, onDone: () -> Unit) {
+    /** One queued project from the wizard; its concrete version resolves at install time. */
+    data class AddonRequest(val projectId: String, val slug: String, val title: String)
+
+    /**
+     * Full setup from the wizard: server files (or a modpack, which pins loader and version)
+     * plus every queued addon. Addon failures are reported to the console and never abort
+     * the install; [onDone] receives the final config (pack flavor/version included).
+     */
+    fun runSetup(
+        config: ServerConfig,
+        addons: List<AddonRequest> = emptyList(),
+        pack: Modrinth.AddonVersion? = null,
+        onDone: (ServerConfig) -> Unit,
+    ) {
         viewModelScope.launch {
             _installServerId.value = config.id
             _install.value = InstallState.Running("Preparando…", 0f)
             try {
-                installServer(config)
-                repo.save(config)
+                val finalConfig = if (pack != null) installPack(config, pack) else installClassic(config, addons)
+                repo.save(finalConfig)
                 refresh()
                 _install.value = InstallState.Done
-                onDone()
+                onDone(finalConfig)
             } catch (e: Exception) {
                 report(config.id, "Instalación fallida: ${friendlyMessage(e)}")
                 _install.value = InstallState.Failed(friendlyMessage(e))
             }
         }
+    }
+
+    private suspend fun installClassic(config: ServerConfig, addons: List<AddonRequest>): ServerConfig {
+        ensureRuntime(config)
+        if (config.type == GameType.MINECRAFT) installMinecraft(config) else installTerraria(config)
+        if (config.type != GameType.MINECRAFT || addons.isEmpty() || !Modrinth.supportsAddons(config.flavor)) {
+            return config
+        }
+        val mcVersion = resolvedMcVersion(config)
+        if (mcVersion.isBlank()) {
+            report(config.id, "No se pudo detectar la versión de Minecraft; addons omitidos")
+            return config
+        }
+        installAddons(config, mcVersion, addons)
+        return config.copy(mcVersion = config.mcVersion.ifBlank { mcVersion })
+    }
+
+    /** Same source the installer uses, so queued addons target the version being installed. */
+    private suspend fun resolvedMcVersion(config: ServerConfig): String {
+        if (config.mcVersion.isNotBlank()) return config.mcVersion
+        return withContext(Dispatchers.IO) {
+            runCatching { McDownloaders.stableVersions(config.flavor).firstOrNull() }.getOrNull()
+        }.orEmpty()
+    }
+
+    private suspend fun installAddons(config: ServerConfig, mcVersion: String, requests: List<AddonRequest>) {
+        val loaders = Modrinth.loadersFor(config.flavor)
+        val pending = ArrayDeque(requests)
+        val visited = mutableSetOf<String>()
+        var done = 0
+        // Dependencies arrive without a title; one batch lookup keeps the console readable.
+        val names = withContext(Dispatchers.IO) {
+            runCatching { Modrinth.projectNames(pending.map { it.projectId.ifBlank { it.slug } }) }
+                .getOrDefault(emptyMap())
+        }
+        while (pending.isNotEmpty()) {
+            val request = pending.removeFirst()
+            val key = request.projectId.ifBlank { request.slug }
+            if (!visited.add(key)) continue
+            done++
+            setInstall("Addons ($done)…", 0.75f + 0.25f * done / (done + pending.size).toFloat())
+            report(config.id, "Instalando ${request.title}…")
+            try {
+                val best = withContext(Dispatchers.IO) {
+                    Modrinth.bestVersion(key, loaders, mcVersion)
+                } ?: throw IllegalStateException("sin versión compatible con $mcVersion")
+                val name = downloadAddonFile(config, best.fileName, best.fileUrl, best.sha1)
+                report(config.id, "Instalado $name")
+                best.requiredProjectIds.forEach { dependency ->
+                    if (dependency !in visited) {
+                        pending.addLast(AddonRequest(dependency, dependency, names[dependency] ?: dependency))
+                    }
+                }
+            } catch (e: Exception) {
+                report(config.id, "No se pudo instalar ${request.title}: ${friendlyMessage(e)}")
+            }
+        }
+        setInstall("Addons listos", 1f)
+    }
+
+    private suspend fun installPack(config: ServerConfig, pack: Modrinth.AddonVersion): ServerConfig {
+        val dir = repo.rootDirFor(config.id)
+        val index = ModpackInstaller.readIndex(pack, dir) { label, fraction ->
+            setInstall(label, fraction * 0.15f)
+        }
+        report(config.id, "Modpack ${index.name}: ${index.flavor.label} ${index.mcVersion}")
+        ensureRuntime(config.copy(mcVersion = index.mcVersion))
+        val javaPath = app.runtimeInstaller.javaExecutable()?.absolutePath
+        val warnings = ModpackInstaller.installInto(index, dir, javaPath) { label, fraction ->
+            setInstall(label, 0.15f + fraction * 0.8f)
+        }
+        warnings.forEach { report(config.id, it) }
+        touchFs()
+        report(config.id, "Modpack instalado ✓ (${index.files.size} archivos)")
+        return config.copy(flavor = index.flavor, mcVersion = index.mcVersion)
     }
 
     /** Installs the game server files (and its runtime) for [config]. */
@@ -583,9 +677,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 mcVersion = config.mcVersion,
                 dir = repo.rootDirFor(config.id),
                 javaPath = javaPath,
-            ) { label, fraction ->
-                setInstall(label.ifBlank { "Descargando ${config.flavor.label}…" }, 0.75f + 0.25f * fraction)
-            }
+                onProgress = { label, fraction ->
+                    setInstall(label.ifBlank { "Descargando ${config.flavor.label}…" }, 0.75f + 0.25f * fraction)
+                },
+            )
         }
         report(config.id, "${config.flavor.label} instalado ✓")
     }
