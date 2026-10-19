@@ -250,6 +250,7 @@ fun SetupWizard(
                     onTogglePreset = { slug ->
                         presetDisabled = if (slug in presetDisabled) presetDisabled - slug else presetDisabled + slug
                     },
+                    onRestorePreset = { presetDisabled = emptySet() },
                     browsed = browsed,
                     onRemoveBrowsed = { key ->
                         browsed = browsed.filterNot { it.projectId == key || it.slug == key }
@@ -1073,6 +1074,7 @@ private fun SoftwareStep(
     onRemovePack: () -> Unit,
     presetDisabled: Set<String>,
     onTogglePreset: (String) -> Unit,
+    onRestorePreset: () -> Unit,
     browsed: List<AppViewModel.AddonRequest>,
     onRemoveBrowsed: (String) -> Unit,
     onExploreAddons: () -> Unit,
@@ -1157,43 +1159,12 @@ private fun SoftwareStep(
     }
 
     val isPlugin = Modrinth.isPluginFlavor(flavor)
-
-    if (flavor == ServerFlavor.FABRIC) {
-        Spacer(Modifier.height(14.dp))
-        FieldLabel("Mods de optimización (recomendado)")
-        OPTIMIZATION_MODS.forEach { mod ->
-            ToggleRow(
-                label = mod.title,
-                checked = mod.slug !in presetDisabled,
-                onCheckedChange = { onTogglePreset(mod.slug) },
-            )
-        }
-    }
-
-    Spacer(Modifier.height(14.dp))
-    OutlinedButton(onClick = onExploreAddons, modifier = Modifier.fillMaxWidth()) {
-        Text(if (isPlugin) "Explorar plugins en Modrinth" else "Explorar mods en Modrinth")
-    }
-
-    if (!isPlugin) {
-        Spacer(Modifier.height(12.dp))
-        FieldLabel("Modpack (opcional)")
-        OutlinedButton(onClick = onExplorePack, modifier = Modifier.fillMaxWidth()) {
-            Text("Explorar modpacks")
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "El modpack fija la versión de Minecraft y el loader, e instala sus propios mods.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-
     val presetRows = if (flavor == ServerFlavor.FABRIC) {
         OPTIMIZATION_MODS.filter { it.slug !in presetDisabled }
     } else {
         emptyList()
     }
+
     Spacer(Modifier.height(14.dp))
     FieldLabel("Se instalarán (${presetRows.size + browsed.size})")
     if (presetRows.isEmpty() && browsed.isEmpty()) {
@@ -1208,6 +1179,23 @@ private fun SoftwareStep(
     }
     browsed.forEach { addon ->
         QueueRow(title = addon.title, subtitle = "De Modrinth", onRemove = { onRemoveBrowsed(addon.projectId) })
+    }
+    if (flavor == ServerFlavor.FABRIC && presetRows.size < OPTIMIZATION_MODS.size) {
+        TextButton(onClick = onRestorePreset) {
+            Text("Recomendar optimización", color = MaterialTheme.colorScheme.primary)
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    OutlinedButton(onClick = onExploreAddons, modifier = Modifier.fillMaxWidth()) {
+        Text(if (isPlugin) "Explorar plugins en Modrinth" else "Explorar mods en Modrinth")
+    }
+
+    if (!isPlugin) {
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = onExplorePack, modifier = Modifier.fillMaxWidth()) {
+            Text("Instalar desde un modpack")
+        }
     }
 }
 

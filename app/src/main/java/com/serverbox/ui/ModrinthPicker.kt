@@ -85,14 +85,10 @@ internal fun ModrinthPicker(
     var searching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(gameVersion) { page = 0 }
     LaunchedEffect(tick, gameVersion) {
-        if (tick == 0) return@LaunchedEffect
+        // Runs on open too: without a query the API returns the most downloaded mods.
         val text = query.trim()
-        if (text.isEmpty()) {
-            results = emptyList()
-            totalHits = 0
-            return@LaunchedEffect
-        }
         searching = true
         error = null
         runCatching {
@@ -187,6 +183,25 @@ internal fun ModrinthPicker(
                 .fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
         ) {
+            if (query.isBlank() && results.isNotEmpty()) {
+                item {
+                    Text(
+                        "Populares en Modrinth",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+            }
+            if (!searching && error == null && results.isEmpty() && query.isNotBlank()) {
+                item {
+                    Text(
+                        "Sin resultados.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             items(results, key = { it.projectId }) { hit ->
                 PickRow(
                     hit = hit,

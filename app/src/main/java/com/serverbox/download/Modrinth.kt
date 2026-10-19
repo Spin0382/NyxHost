@@ -78,8 +78,10 @@ object Modrinth {
         limit: Int = 20,
     ): SearchPage = withContext(Dispatchers.IO) {
         val facetJson = facets(projectType, loaders, gameVersion)
+        // No query = browse mode: most downloaded first, like the store fronts do.
+        val index = if (query.isBlank()) "downloads" else "relevance"
         val url = "$BASE/search?query=${enc(query)}&facets=${enc(facetJson)}" +
-            "&index=relevance&limit=$limit&offset=$offset"
+            "&index=$index&limit=$limit&offset=$offset"
         val root = json.parseToJsonElement(Http.get(url)).jsonObject
         val hits = root.getValue("hits").jsonArray.map { parseHit(it.jsonObject) }
         SearchPage(hits, root.getValue("total_hits").jsonPrimitive.int)

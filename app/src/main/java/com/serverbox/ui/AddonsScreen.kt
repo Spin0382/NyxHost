@@ -158,18 +158,10 @@ fun AddonsScreen(
         hit.projectId in installedProjects ||
             addonFiles.any { it.name.lowercase().startsWith(hit.slug.lowercase()) }
 
+    LaunchedEffect(gameVersion) { page = 0 }
     LaunchedEffect(searchTick, gameVersion) {
-        if (searchTick == 0) return@LaunchedEffect
+        // Runs on entry too: without a query the API returns the most downloaded mods.
         val text = query.trim()
-        if (text.isEmpty()) {
-            results = emptyList()
-            totalHits = 0
-            return@LaunchedEffect
-        }
-        if (gameVersion.isBlank()) {
-            searchError = "Sin conexión para detectar la versión de Minecraft"
-            return@LaunchedEffect
-        }
         searching = true
         searchError = null
         runCatching {
@@ -593,6 +585,15 @@ private fun SearchCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+
+            if (query.isBlank() && results.isNotEmpty()) {
+                Text(
+                    "Populares en Modrinth",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
                 )
             }
 
