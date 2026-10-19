@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,13 +31,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -82,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.serverbox.data.ConsoleLine
+import com.serverbox.download.Modrinth
 import com.serverbox.model.GameType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -104,6 +103,7 @@ fun ServerDetailScreen(
     onBack: () -> Unit,
     onOpenFiles: (String) -> Unit,
     onOpenSettings: (String) -> Unit,
+    onOpenMods: (String) -> Unit,
 ) {
     val servers by vm.servers.collectAsStateWithLifecycle()
     val runningMap by vm.running.collectAsStateWithLifecycle()
@@ -112,12 +112,6 @@ fun ServerDetailScreen(
     val installServerId by vm.installServerId.collectAsStateWithLifecycle()
     var showDelete by rememberSaveable { mutableStateOf(false) }
     var showTunnel by rememberSaveable { mutableStateOf(false) }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) vm.importFromUri(id, uri)
-    }
 
     val config = servers.firstOrNull { it.id == id }
     if (config == null) {
@@ -211,7 +205,7 @@ fun ServerDetailScreen(
                 downloadEnabled = !isInstalling,
                 onToggle = { if (isRunning) vm.stop(id) else vm.start(id) },
                 onDownload = { vm.downloadServer(id) },
-                onImport = { importLauncher.launch(arrayOf("*/*")) },
+                onOpenMods = { onOpenMods(id) },
                 onDelete = { showDelete = true },
             )
 
@@ -338,7 +332,7 @@ private fun ServerHero(
     downloadEnabled: Boolean,
     onToggle: () -> Unit,
     onDownload: () -> Unit,
-    onImport: () -> Unit,
+    onOpenMods: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(
@@ -436,12 +430,18 @@ private fun ServerHero(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                HeroIconButton(
-                    icon = Icons.Default.Upload,
-                    description = "Importar archivo",
-                    onClick = onImport,
-                )
-                Spacer(Modifier.width(8.dp))
+                if (config.type == GameType.MINECRAFT && Modrinth.supportsAddons(config.flavor)) {
+                    HeroIconButton(
+                        icon = Icons.Default.Extension,
+                        description = if (Modrinth.isPluginFlavor(config.flavor)) {
+                            "Plugins del servidor"
+                        } else {
+                            "Mods del servidor"
+                        },
+                        onClick = onOpenMods,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 HeroIconButton(
                     icon = Icons.Default.Delete,
                     description = "Eliminar servidor",

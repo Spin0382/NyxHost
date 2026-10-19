@@ -1,6 +1,8 @@
 package com.serverbox.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,6 +117,12 @@ fun FileManagerScreen(
     var creatingDir by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
 
+    val uploadLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) vm.importInto(serverId, path, uri)
+    }
+
     LaunchedEffect(serverId, path, revision) {
         entries = withContext(Dispatchers.IO) { vm.listDir(serverId, path) }
     }
@@ -143,6 +152,9 @@ fun FileManagerScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }) {
+                        Icon(Icons.Default.Upload, contentDescription = "Subir archivo")
+                    }
                     IconButton(onClick = {
                         creatingDir = false
                         showCreate = true

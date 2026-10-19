@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.serverbox.download.Modrinth
 import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
 
@@ -92,6 +93,7 @@ fun ServerSettingsScreen(
     id: String,
     onBack: () -> Unit,
     onOpenFiles: (String) -> Unit,
+    onOpenMods: (String) -> Unit,
 ) {
     val servers by vm.servers.collectAsStateWithLifecycle()
     val running by vm.running.collectAsStateWithLifecycle()
@@ -329,6 +331,13 @@ fun ServerSettingsScreen(
                         subtitle = if (isMinecraft) "Editar server.properties y más" else "Editar serverconfig.txt y más",
                         onClick = { onOpenFiles(id) },
                     )
+                    if (isMinecraft && Modrinth.supportsAddons(config.flavor)) {
+                        SettingsActionRow(
+                            title = if (Modrinth.isPluginFlavor(config.flavor)) "Plugins" else "Mods",
+                            subtitle = "Instalar y gestionar desde Modrinth",
+                            onClick = { onOpenMods(id) },
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(16.dp))

@@ -7,8 +7,11 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.serverbox.ServerBoxApp
+import com.serverbox.data.AddonFiles
 import com.serverbox.data.ConsoleLine
+import com.serverbox.download.Http
 import com.serverbox.download.McDownloaders
+import com.serverbox.download.Modrinth
 import com.serverbox.engine.Engines
 import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
@@ -270,24 +273,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _fsRevision.value += 1
     }
 
-    /** Copies a user-picked file (SAF) into the server directory. */
-    fun importFromUri(id: String, uri: Uri) {
+    /**
+     * Copies a user-picked file (SAF) into [relativeDir] of the server. A `.jar` dropped in
+     * the root of a Minecraft server keeps the old behaviour: it replaces `server.jar`.
+     */
+    fun importInto(id: String, relativeDir: String, uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val suggested = displayName(uri) ?: "server-file.bin"
+                val root = repo.rootDirFor(id)
+                val dir = resolveInside(root, relativeDir) ?: throw IllegalStateException("Ruta inválida")
+                dir.mkdirs()
+                val suggested = AddonFiles.sanitize(displayName(uri) ?: "server-file.bin")
                 val config = find(id)
-                val targetName = if (config?.type == GameType.MINECRAFT && suggested.endsWith(".jar", true)) {
-                    Engines.MINECRAFT_JAR
+                val replacesServerJar = relativeDir.isBlank() &&
+                    config?.type == GameType.MINECRAFT && suggested.endsWith(".jar", true)
+                val targetName = if (replacesServerJar) Engines.MINECRAFT_JAR else suggested
+                val dest = if (replacesServerJar) {
+                    File(dir, targetName)
                 } else {
-                    suggested.substringAfterLast('/')
+                    File(dir, AddonFiles.uniqueName(dir.list()?.toSet() ?: emptySet(), targetName))
                 }
-                val dest = File(repo.rootDirFor(id), targetName)
                 val opened = app.contentResolver.openInputStream(uri)
                     ?: throw IllegalStateException("No se pudo abrir el archivo")
                 opened.use { input ->
                     dest.outputStream().use { output -> input.copyTo(output) }
                 }
-                dest.setExecutable(true, false)
+                if (replacesServerJar) dest.setExecutable(true, false)
                 touchFs()
                 console.append(
                     id,
@@ -297,6 +308,68 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 console.append(id, ConsoleLine("> Importación fallida: ${e.message}", isError = true))
             }
         }
+    }
+
+    // --- mods / plugins (Modrinth) ---------------------------------------------
+
+    /** Folder holding this server's Modrinth content. */
+    fun addonsDir(config: ServerConfig): String =
+        if (Modrinth.isPluginFlavor(config.flavor)) AddonFiles.PLUGINS_DIR else AddonFiles.MODS_DIR
+
+    /** Copies user-picked files (SAF) into the addons folder of [id]. */
+    fun importAddons(id: String, uris: List<Uri>) {
+        val config = find(id) ?: return
+        val dirName = addonsDir(config)
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = File(repo.rootDirFor(id), dirName).apply { mkdirs() }
+            var imported = 0
+            uris.forEach { uri ->
+                try {
+                    val name = AddonFiles.sanitize(displayName(uri) ?: "addon.jar")
+                    val target = File(dir, AddonFiles.uniqueName(dir.list()?.toSet() ?: emptySet(), name))
+                    val opened = app.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("No se pudo abrir el archivo")
+                    opened.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    imported++
+                } catch (e: Exception) {
+                    console.append(id, ConsoleLine("> Addon no importado: ${e.message}", isError = true))
+                }
+            }
+            if (imported > 0) {
+                touchFs()
+                console.append(
+                    id,
+                    ConsoleLine("> $imported archivo(s) añadido(s) a $dirName/", isSystem = true),
+                )
+            }
+        }
+    }
+
+    /** Downloads one Modrinth file into the addons folder ([Http] verifies size and SHA-1). */
+    suspend fun installAddonFile(id: String, fileName: String, url: String, sha1: String): String =
+        withContext(Dispatchers.IO) {
+            val config = find(id) ?: throw IllegalStateException("Servidor no encontrado")
+            val dir = File(repo.rootDirFor(id), addonsDir(config)).apply { mkdirs() }
+            val clean = AddonFiles.sanitize(fileName)
+            val target = File(dir, AddonFiles.uniqueName(dir.list()?.toSet() ?: emptySet(), clean))
+            Http.downloadTo(target, url, sha1, { _, _ -> })
+            touchFs()
+            console.append(id, ConsoleLine("> Instalado ${target.name}", isSystem = true))
+            target.name
+        }
+
+    /** Enable/disable by renaming with the `.disabled` suffix; server loaders ignore those. */
+    fun toggleAddon(id: String, relativePath: String): Boolean {
+        val file = resolveInside(repo.rootDirFor(id), relativePath) ?: return false
+        val newName = AddonFiles.toggleName(file.name)
+        val ok = renameEntry(id, relativePath, newName)
+        if (ok) {
+            val action = if (AddonFiles.isDisabled(newName)) "Desactivado" else "Activado"
+            console.append(id, ConsoleLine("> $action $newName", isSystem = true))
+        }
+        return ok
     }
 
     /** Downloads the configured server (flavor + version) into the server directory. */

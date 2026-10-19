@@ -18,6 +18,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     var filesId by rememberSaveable { mutableStateOf<String?>(null) }
     var settingsId by rememberSaveable { mutableStateOf<String?>(null) }
+    var modsId by rememberSaveable { mutableStateOf<String?>(null) }
     // Keeps the settings form (including unsaved edits) when opening the file manager.
     val screenStates = rememberSaveableStateHolder()
 
@@ -27,13 +28,14 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     }
 
     // Hardware/gesture back navigates within the app instead of leaving it.
-    BackHandler(enabled = filesId != null || settingsId != null || detailId != null) {
+    BackHandler(enabled = filesId != null || settingsId != null || detailId != null || modsId != null) {
         when {
             filesId != null -> filesId = null
             settingsId != null -> {
                 settingsId?.let { screenStates.removeState("settings-$it") }
                 settingsId = null
             }
+            modsId != null -> modsId = null
             else -> detailId = null
         }
     }
@@ -55,8 +57,15 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                     settingsId = null
                 },
                 onOpenFiles = { filesId = it },
+                onOpenMods = { modsId = it },
             )
         }
+        return
+    }
+
+    val modsFor = modsId
+    if (modsFor != null) {
+        AddonsScreen(vm = vm, serverId = modsFor, onBack = { modsId = null })
         return
     }
 
@@ -75,6 +84,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
             onBack = { detailId = null },
             onOpenFiles = { filesId = it },
             onOpenSettings = { settingsId = it },
+            onOpenMods = { modsId = it },
         )
     }
 }
