@@ -83,6 +83,7 @@ import com.serverbox.data.AddonFiles
 import com.serverbox.download.McDownloaders
 import com.serverbox.download.Modrinth
 import com.serverbox.download.ModrinthIcons
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -169,7 +170,11 @@ fun AddonsScreen(
         }.onSuccess {
             results = it.hits
             totalHits = it.totalHits
+            searchError = null
         }.onFailure {
+            // A key change (e.g. the version resolving) cancels the in-flight search;
+            // that is not a search failure and must never be painted as one.
+            if (it is CancellationException) throw it
             results = emptyList()
             totalHits = 0
             searchError = it.message ?: "No se pudo conectar con Modrinth"
@@ -197,7 +202,10 @@ fun AddonsScreen(
                     depsProposal = version.requiredProjectIds.map { it to (names[it] ?: it) }
                 }
             }
-            .onFailure { snackbarHostState.showSnackbar(it.message ?: "Instalación fallida") }
+            .onFailure { error ->
+                if (error is CancellationException) throw error
+                snackbarHostState.showSnackbar(error.message ?: "Instalación fallida")
+            }
         installingVersion = null
     }
 
@@ -205,7 +213,8 @@ fun AddonsScreen(
         val hit = versionTarget ?: return@LaunchedEffect
         versionOptions = null
         versionOptions = withContext(Dispatchers.IO) {
-            runCatching { Modrinth.versions(hit.slug, loaders, gameVersion) }.getOrDefault(emptyList())
+            runCatching { Modrinth.versions(hit.slug, loaders, gameVersion) }
+                .getOrElse { error -> if (error is CancellationException) throw error; emptyList() }
         }
     }
 
@@ -272,7 +281,10 @@ fun AddonsScreen(
                                     if (best != null) installVersion(hit, best)
                                     else snackbarHostState.showSnackbar("Sin versión compatible para $gameVersion")
                                 }
-                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "Error de red") }
+                                .onFailure { error ->
+                                    if (error is CancellationException) throw error
+                                    snackbarHostState.showSnackbar(error.message ?: "Error de red")
+                                }
                         }
                     },
                     onOpenExternal = { hit ->
@@ -367,8 +379,9 @@ fun AddonsScreen(
                                             val left = depsProposal?.filterNot { it.first == projectId }
                                             depsProposal = left?.takeIf { it.isNotEmpty() }
                                             snackbarHostState.showSnackbar("Instalado $name")
-                                        }.onFailure {
-                                            snackbarHostState.showSnackbar(it.message ?: "Instalación fallida")
+                                        }.onFailure { error ->
+                                            if (error is CancellationException) throw error
+                                            snackbarHostState.showSnackbar(error.message ?: "Instalación fallida")
                                         }
                                     }
                                 },

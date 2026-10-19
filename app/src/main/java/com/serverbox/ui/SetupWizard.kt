@@ -81,6 +81,7 @@ import com.serverbox.download.Modrinth
 import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
 import com.serverbox.model.ServerFlavor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -160,7 +161,9 @@ fun SetupWizard(
     LaunchedEffect(pickerMode) {
         if (pickerMode == WizardPicker.ADDONS && isMinecraft) {
             pickerVersion = withContext(Dispatchers.IO) {
-                runCatching { McDownloaders.stableVersions(flavor).firstOrNull() }.getOrNull().orEmpty()
+                runCatching { McDownloaders.stableVersions(flavor).firstOrNull() }
+                    .getOrElse { error -> if (error is CancellationException) throw error; null }
+                    .orEmpty()
             }
         }
     }
@@ -393,7 +396,8 @@ fun SetupWizard(
                         pickerMode = null
                         scope.launch {
                             val version = withContext(Dispatchers.IO) {
-                                runCatching { Modrinth.bestVersion(hit.slug) }.getOrNull()
+                                runCatching { Modrinth.bestVersion(hit.slug) }
+                                    .getOrElse { error -> if (error is CancellationException) throw error; null }
                             }
                             if (version != null) {
                                 packHit = hit

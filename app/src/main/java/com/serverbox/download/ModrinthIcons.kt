@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -24,7 +25,7 @@ object ModrinthIcons {
         synchronized(lock) { memory.get(url) }?.let { return@withContext it.asImageBitmap() }
         val dir = File(context.cacheDir, "modrinth-icons").apply { mkdirs() }
         val file = File(dir, sha1(url) + ".webp")
-        val bitmap = runCatching {
+        val bitmap = try {
             if (file.exists()) {
                 BitmapFactory.decodeFile(file.absolutePath)
             } else {
@@ -32,7 +33,11 @@ object ModrinthIcons {
                 file.writeBytes(bytes)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }
-        }.getOrNull() ?: return@withContext null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return@withContext null
         synchronized(lock) { memory.put(url, bitmap) }
         bitmap.asImageBitmap()
     }

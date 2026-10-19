@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.serverbox.download.Modrinth
 import android.content.Intent
+import kotlinx.coroutines.CancellationException
 import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
 
@@ -96,7 +97,11 @@ internal fun ModrinthPicker(
         }.onSuccess {
             results = it.hits
             totalHits = it.totalHits
+            error = null
         }.onFailure {
+            // A key change (e.g. the version resolving) cancels the in-flight search;
+            // that is not a search failure and must never be painted as one.
+            if (it is CancellationException) throw it
             results = emptyList()
             totalHits = 0
             error = it.message ?: "No se pudo conectar con Modrinth"
