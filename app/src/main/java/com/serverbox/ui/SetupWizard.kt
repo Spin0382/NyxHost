@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -84,7 +85,13 @@ private val PillShape = RoundedCornerShape(50)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SetupWizard(vm: AppViewModel, onFinished: () -> Unit) {
+fun SetupWizard(
+    vm: AppViewModel,
+    onFinished: (ServerConfig) -> Unit,
+    /** "Nuevo servidor" mode: no setup banner, closable, same steps as the first-run wizard. */
+    creating: Boolean = false,
+    onDismiss: () -> Unit = {},
+) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var gameIndex by rememberSaveable { mutableIntStateOf(-1) }
     var flavorName by rememberSaveable { mutableStateOf(ServerFlavor.PAPER.name) }
@@ -111,6 +118,7 @@ fun SetupWizard(vm: AppViewModel, onFinished: () -> Unit) {
     val installing by remember { derivedStateOf { install is AppViewModel.InstallState.Running } }
 
     BackHandler(enabled = step > 0 && !installing) { step-- }
+    BackHandler(enabled = creating && step == 0 && !installing) { onDismiss() }
 
     Column(
         modifier = Modifier
@@ -122,7 +130,7 @@ fun SetupWizard(vm: AppViewModel, onFinished: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 12.dp, end = 20.dp, top = 10.dp, bottom = 4.dp),
+                .padding(start = 12.dp, end = if (creating) 8.dp else 20.dp, top = 10.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (step > 0 && !installing) {
@@ -131,11 +139,17 @@ fun SetupWizard(vm: AppViewModel, onFinished: () -> Unit) {
                 }
             }
             Text(
-                "Setup guiado",
+                if (creating) "Nuevo servidor" else "Setup guiado",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
             )
+            if (creating) {
+                IconButton(onClick = onDismiss, enabled = !installing) {
+                    Icon(Icons.Default.Close, contentDescription = "Cerrar")
+                }
+            }
         }
 
         Column(
@@ -211,7 +225,7 @@ fun SetupWizard(vm: AppViewModel, onFinished: () -> Unit) {
                         )
                         vm.runSetup(config) {
                             vm.finishSetup()
-                            onFinished()
+                            onFinished(config)
                         }
                     },
                 )
@@ -248,7 +262,7 @@ fun SetupWizard(vm: AppViewModel, onFinished: () -> Unit) {
                     )
                 }
             }
-            if (!installing) {
+            if (!installing && !creating) {
                 TextButton(onClick = { vm.skipSetup() }) {
                     Text("Omitir por ahora", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

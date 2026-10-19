@@ -1,6 +1,5 @@
 package com.serverbox.ui
 
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,14 +23,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -43,7 +39,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -77,12 +72,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.serverbox.R
 import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
-import com.serverbox.model.ServerFlavor
 
 private val CardShape = RoundedCornerShape(24.dp)
 private val PillShape = RoundedCornerShape(50)
@@ -117,7 +109,7 @@ fun ServerListScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "serverbox",
+                    "NyxHost",
                     color = OnlineGreen,
                     fontWeight = FontWeight.Black,
                     style = MaterialTheme.typography.headlineSmall,
@@ -198,12 +190,12 @@ fun ServerListScreen(
     }
 
     if (showCreate) {
-        CreateServerDialog(
+        // Same guided flow (and therefore the same options) as the first-run setup.
+        SetupWizard(
             vm = vm,
+            creating = true,
             onDismiss = { showCreate = false },
-            onConfirm = { config, downloadNow ->
-                vm.create(config)
-                if (downloadNow) vm.downloadServer(config.id)
+            onFinished = { config ->
                 showCreate = false
                 onOpen(config.id)
             },
@@ -456,206 +448,6 @@ private fun EmptyState(onCreate: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun CreateServerDialog(
-    vm: AppViewModel,
-    onDismiss: () -> Unit,
-    onConfirm: (ServerConfig, Boolean) -> Unit,
-) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var typeIndex by rememberSaveable { mutableStateOf(0) }
-    var port by rememberSaveable { mutableStateOf("") }
-    val memory = rememberSaveable { mutableStateOf(1024f) }
-    var players by rememberSaveable { mutableStateOf("20") }
-    var flavorName by rememberSaveable { mutableStateOf(ServerFlavor.PAPER.name) }
-    var version by rememberSaveable { mutableStateOf("") }
-    var terrariaBuild by rememberSaveable { mutableStateOf("") }
-    var downloadNow by rememberSaveable { mutableStateOf(true) }
-    val isMinecraft = typeIndex == 0
-    val releases = remember { vm.terrariaReleases() }
-    val releaseOptions = remember(releases) { releases.map { "${it.label} (${it.build})" } }
-    val flavor = ServerFlavor.valueOf(flavorName)
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Nuevo servidor",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Cerrar")
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp),
-                ) {
-                    Spacer(Modifier.height(8.dp))
-                    SectionLabel("Juego")
-                    GameChoiceCard(
-                        title = "Minecraft",
-                        subtitle = "Java Edition",
-                        iconRes = R.drawable.ic_minecraft,
-                        selected = isMinecraft,
-                        onClick = { typeIndex = 0 },
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    GameChoiceCard(
-                        title = "Terraria",
-                        subtitle = "Servidor dedicado oficial",
-                        iconRes = R.drawable.ic_terraria,
-                        selected = !isMinecraft,
-                        onClick = { typeIndex = 1 },
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-                    SectionLabel("Nombre")
-                    DarkField(
-                        value = name,
-                        onValueChange = { name = it },
-                        placeholder = "ej. Mundo Supervivencia",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Survival World", "Creative Hub", "SMP Server", "Mini Games")
-                            .forEach { suggestion ->
-                                MiniChip(text = suggestion, onClick = { name = suggestion })
-                            }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-                    SectionLabel(if (isMinecraft) "Puerto (25565)" else "Puerto (7777)")
-                    DarkField(
-                        value = port,
-                        onValueChange = { port = it },
-                        placeholder = if (isMinecraft) "25565" else "7777",
-                        numeric = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    if (isMinecraft) {
-                        Spacer(Modifier.height(16.dp))
-                        SectionLabel("Software del servidor")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ServerFlavor.entries.forEach { option ->
-                                FlavorChip(
-                                    flavor = option,
-                                    selected = option == flavor,
-                                    onClick = { flavorName = option.name },
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(16.dp))
-                        SectionLabel("Versión (vacío = última)")
-                        DarkField(
-                            value = version,
-                            onValueChange = { version = it },
-                            placeholder = "última estable",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        Spacer(Modifier.height(16.dp))
-                        MemorySection(memory = memory)
-
-                        Spacer(Modifier.height(16.dp))
-                        SectionLabel("Jugadores máx.")
-                        DarkField(
-                            value = players,
-                            onValueChange = { players = it },
-                            placeholder = "20",
-                            numeric = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        Spacer(Modifier.height(16.dp))
-                        SectionLabel("Versión de Terraria")
-                        DropdownField(
-                            label = "Versión",
-                            options = releaseOptions,
-                            selected = releases.firstOrNull { it.build == terrariaBuild.ifBlank { releases.first().build } }
-                                ?.let { "${it.label} (${it.build})" } ?: "",
-                            onSelect = { label ->
-                                terrariaBuild = releases.firstOrNull { "${it.label} (${it.build})" == label }?.build ?: ""
-                            },
-                        )
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = downloadNow, onCheckedChange = { downloadNow = it })
-                        Text(
-                            "Descargar el servidor ahora",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    Spacer(Modifier.height(24.dp))
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            val config = ServerConfig.create(
-                                name = name.ifBlank { "Server" },
-                                type = if (isMinecraft) GameType.MINECRAFT else GameType.TERRARIA,
-                                port = port.toIntOrNull(),
-                                memoryMb = memory.value.toInt(),
-                                maxPlayers = players.toIntOrNull() ?: 20,
-                                flavor = flavor,
-                                mcVersion = version.trim(),
-                                terrariaBuild = terrariaBuild.ifBlank { releases.first().build },
-                            )
-                            onConfirm(config, downloadNow)
-                        },
-                        shape = PillShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp),
-                    ) {
-                        Text("CREAR SERVIDOR", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun SectionLabel(text: String) {
     Text(
@@ -664,79 +456,6 @@ private fun SectionLabel(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 8.dp),
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun GameChoiceCard(
-    title: String,
-    subtitle: String,
-    @DrawableRes iconRes: Int,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-        ),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surface,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LogoTile(logoRes = iconRes, size = 52.dp, highlighted = selected)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            SelectionRing(selected = selected)
-        }
-    }
-}
-
-@Composable
-private fun SelectionRing(selected: Boolean) {
-    Box(
-        modifier = Modifier
-            .size(24.dp)
-            .clip(CircleShape)
-            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-            .border(
-                width = 1.5.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                shape = CircleShape,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onPrimary),
-            )
-        }
-    }
 }
 
 /** Owns the slider reads: dragging recomposes only this section, not the dialog. */

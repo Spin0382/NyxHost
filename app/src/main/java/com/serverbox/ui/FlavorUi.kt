@@ -37,7 +37,7 @@ private val PillShape = RoundedCornerShape(50)
 fun flavorLogoRes(flavor: ServerFlavor): Int = when (flavor) {
     ServerFlavor.PAPER -> R.drawable.ic_paper
     ServerFlavor.PURPUR -> R.drawable.ic_purpur
-    ServerFlavor.FOLIA -> R.drawable.ic_paper
+    ServerFlavor.FOLIA -> R.drawable.ic_folia
     ServerFlavor.VANILLA -> R.drawable.ic_minecraft
     ServerFlavor.FABRIC -> R.drawable.ic_fabric
     ServerFlavor.FORGE -> R.drawable.ic_forge

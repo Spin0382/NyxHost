@@ -62,6 +62,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,11 +84,16 @@ import androidx.compose.ui.unit.sp
 import com.serverbox.data.ConsoleLine
 import com.serverbox.model.GameType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val PillShape = RoundedCornerShape(50)
 private val OnlineGreen = Color(0xFF63E27B)
 private val OfflineGray = Color(0xFF6C736C)
+
+/** Backward travel (px) a drag must net before it counts as "reading history". */
+private const val DRAG_PAUSE_SLOP_PX = 24
 private val StopRed = Color(0xFFB3453C)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -546,28 +552,56 @@ private fun ConsoleView(
 ) {
     val listState = rememberLazyListState()
 
-    // Auto-follow only changes when the user actually scrolls. Appending output also
-    // changes the layout (and canScrollForward), so observing the layout directly
-    // would wrongly disable following as soon as a new line arrives.
+    // Following is decided by the user's own gestures only, and a gesture is judged as
+    // a whole when the finger lifts. Per-frame position deltas are not reliable:
+    // programmatic scrolls, appended items, viewport resizes and the overscroll bounce
+    // all move the visible index around, which used to latch "not following" while the
+    // user did nothing (console silently stopped auto-scrolling after a while).
     var follow by remember { mutableStateOf(true) }
+    var dragging by remember { mutableStateOf(false) }
     LaunchedEffect(listState) {
-        var lastIndex = listState.firstVisibleItemIndex
-        var lastOffset = listState.firstVisibleItemScrollOffset
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                val movedBack = index < lastIndex || (index == lastIndex && offset < lastOffset)
-                when {
-                    // Content is only appended, so moving backward means the user scrolled up.
-                    movedBack -> follow = false
-                    !listState.canScrollForward -> follow = true
+        var dragStartIndex = listState.firstVisibleItemIndex
+        var dragStartOffset = listState.firstVisibleItemScrollOffset
+        coroutineScope {
+            launch {
+                listState.interactionSource.interactions.collect { interaction ->
+                    when (interaction) {
+                        is DragInteraction.Start -> {
+                            dragging = true
+                            dragStartIndex = listState.firstVisibleItemIndex
+                            dragStartOffset = listState.firstVisibleItemScrollOffset
+                        }
+                        is DragInteraction.Stop -> {
+                            dragging = false
+                            val index = listState.firstVisibleItemIndex
+                            val offset = listState.firstVisibleItemScrollOffset
+                            when {
+                                // The whole gesture went up the history: user is reading.
+                                index < dragStartIndex ||
+                                    (index == dragStartIndex &&
+                                        offset < dragStartOffset - DRAG_PAUSE_SLOP_PX) ->
+                                    follow = false
+                                // Or it ended at the newest output: follow again.
+                                !listState.canScrollForward -> follow = true
+                            }
+                        }
+                        is DragInteraction.Cancel -> dragging = false
+                    }
                 }
-                lastIndex = index
-                lastOffset = offset
             }
+            launch {
+                snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                    .collect {
+                        // Back at the end (fling, clear, resize) following resumes.
+                        if (!listState.canScrollForward) follow = true
+                    }
+            }
+        }
     }
-    // Stable ids keep the key changing even when the ring buffer is full.
-    LaunchedEffect(lines.lastOrNull()?.id, follow) {
-        if (follow && lines.isNotEmpty()) {
+    // Stable ids keep the key changing even when the ring buffer is full. While the
+    // finger is down the list belongs to the user; on release it snaps back if following.
+    LaunchedEffect(lines.lastOrNull()?.id, follow, dragging) {
+        if (follow && !dragging && lines.isNotEmpty()) {
             listState.scrollToItem(lines.lastIndex)
         }
     }
