@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "ServerBox"
 include(":app")
+include(":baselineprofile")

@@ -12,3 +12,6 @@ captures/
 conversation-*.txt
 session-*.md
 Screenshot_*.jpg
+keystore.properties
+*.jks
+*.keystore
