@@ -1,5 +1,6 @@
 package com.serverbox.service
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -43,6 +44,9 @@ class ServerService : Service() {
 
     @Volatile
     private var lastStartId = 0
+
+    private var foregroundNotification: Notification? = null
+    private var lastNotifiedSubtitle: String? = null
 
     private val startingIds = ConcurrentHashMap.newKeySet<String>()
     private val stopRequested = ConcurrentHashMap.newKeySet<String>()
@@ -149,7 +153,13 @@ class ServerService : Service() {
     // --- foreground lifecycle -------------------------------------------------
 
     private fun startForegroundCompat() {
-        val notification = buildNotification(listOf(app.getString(R.string.notif_title)))
+        // Every ACTION_START would otherwise rebuild the notification and its PendingIntents.
+        val initialSubtitle = app.getString(R.string.notif_title)
+        val notification = foregroundNotification
+            ?: buildNotification(listOf(initialSubtitle)).also {
+                foregroundNotification = it
+                lastNotifiedSubtitle = initialSubtitle
+            }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -167,11 +177,16 @@ class ServerService : Service() {
             @Suppress("DEPRECATION")
             stopForeground(true)
         }
+        foregroundNotification = null
+        lastNotifiedSubtitle = null
     }
 
     private fun notifyState(running: Collection<String>) {
-        val names = running.mapNotNull { app.repository.get(it)?.name }
+        val names = running.mapNotNull { app.repository.get(it)?.name }.sorted()
         if (names.isEmpty()) return
+        val subtitle = if (names.size == 1) names[0] else "${names.size} servidores activos"
+        if (subtitle == lastNotifiedSubtitle) return
+        lastNotifiedSubtitle = subtitle
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(NOTIF_ID, buildNotification(names))
     }

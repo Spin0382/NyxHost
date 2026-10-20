@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -433,8 +434,12 @@ private fun InstalledCard(
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
             } else {
-                files.forEach { entry ->
-                    InstalledRow(entry = entry, onClick = { onOpenActions(entry) })
+                // A modpack can ship hundreds of jars: compose only the visible rows. The
+                // bounded height keeps the card look and leaves the page scroll for search.
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(files, key = { it.relativePath }) { entry ->
+                        InstalledRow(entry = entry, onClick = { onOpenActions(entry) })
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))

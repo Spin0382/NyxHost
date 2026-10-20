@@ -84,6 +84,8 @@ import com.serverbox.download.Modrinth
 import com.serverbox.model.GameType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -538,11 +540,24 @@ private fun InstallSection(vm: AppViewModel, onRetry: () -> Unit) {
 @Composable
 private fun ConsoleSection(vm: AppViewModel, id: String, modifier: Modifier = Modifier) {
     // Collecting here keeps console updates from recomposing the hero and command bar.
-    // The snapshot is only copied when the version changes (once per frame at most).
-    val version by vm.consoleVersion(id).collectAsStateWithLifecycle()
+    val versions = remember(id) { vm.consoleVersion(id) }
+    // A busy server can bump the version dozens of times per second. Conflate to 10 Hz so
+    // the 2000-line snapshot copy stays bounded; the state flow keeps the latest value
+    // during the pause, so auto-scroll lags at most 100 ms.
+    val throttled = remember(versions) {
+        flow {
+            versions.collect {
+                emit(it)
+                delay(CONSOLE_REFRESH_MS)
+            }
+        }
+    }
+    val version by throttled.collectAsStateWithLifecycle(initialValue = versions.value)
     val lines = remember(version) { vm.consoleSnapshot(id) }
     ConsoleView(lines = lines, onClear = { vm.clearConsole(id) }, modifier = modifier)
 }
+
+private const val CONSOLE_REFRESH_MS = 100L
 
 @Composable
 private fun ConsoleView(

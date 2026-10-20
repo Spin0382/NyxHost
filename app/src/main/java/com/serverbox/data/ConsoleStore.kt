@@ -32,6 +32,7 @@ class ConsoleStore(private val maxLines: Int = MAX_LINES) {
     private class Entry {
         val buffer = ArrayDeque<ConsoleLine>(INITIAL_CAPACITY)
         val version = MutableStateFlow(0L)
+        var chars = 0L
     }
 
     private val entries = HashMap<String, Entry>()
@@ -61,9 +62,13 @@ class ConsoleStore(private val maxLines: Int = MAX_LINES) {
             val entry = entries.getOrPut(id) { Entry() }
             val start = if (lines.size > maxLines) lines.size - maxLines else 0
             for (index in start until lines.size) {
-                entry.buffer.addLast(clip(lines[index]))
+                val clipped = clip(lines[index])
+                entry.buffer.addLast(clipped)
+                entry.chars += clipped.text.length
             }
-            while (entry.buffer.size > maxLines) entry.buffer.removeFirst()
+            while (entry.buffer.size > maxLines || entry.chars > MAX_TOTAL_CHARS) {
+                entry.chars -= entry.buffer.removeFirst().text.length
+            }
             entry.version.value += 1
         }
     }
@@ -72,6 +77,7 @@ class ConsoleStore(private val maxLines: Int = MAX_LINES) {
         synchronized(lock) {
             val entry = entries.getOrPut(id) { Entry() }
             entry.buffer.clear()
+            entry.chars = 0L
             entry.version.value += 1
         }
     }
@@ -92,6 +98,8 @@ class ConsoleStore(private val maxLines: Int = MAX_LINES) {
     companion object {
         const val MAX_LINES = 2000
         const val MAX_LINE_CHARS = 16 * 1024
+        /** Hard cap for the whole per-server buffer; a crash dump cannot pin tens of MB. */
+        const val MAX_TOTAL_CHARS = 1_500_000
         private const val TRUNCATED_MARK = " … [truncado]"
         private const val INITIAL_CAPACITY = 256
     }

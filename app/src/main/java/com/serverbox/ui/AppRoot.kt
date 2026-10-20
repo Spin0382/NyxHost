@@ -42,13 +42,17 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
 
     val filesFor = filesId
     if (filesFor != null) {
-        FileManagerScreen(vm = vm, serverId = filesFor, onBack = { filesId = null })
+        screenStates.SaveableStateProvider("files-$filesFor") {
+            FileManagerScreen(vm = vm, serverId = filesFor, onBack = { filesId = null })
+        }
         return
     }
 
     val modsFor = modsId
     if (modsFor != null) {
-        AddonsScreen(vm = vm, serverId = modsFor, onBack = { modsId = null })
+        screenStates.SaveableStateProvider("mods-$modsFor") {
+            AddonsScreen(vm = vm, serverId = modsFor, onBack = { modsId = null })
+        }
         return
     }
 
@@ -71,20 +75,24 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
 
     val id = detailId
     if (id == null) {
-        ServerListScreen(
-            vm = vm,
-            onOpen = { detailId = it },
-            onOpenFiles = { filesId = it },
-            onOpenSettings = { settingsId = it },
-        )
+        screenStates.SaveableStateProvider("list") {
+            ServerListScreen(
+                vm = vm,
+                onOpen = { detailId = it },
+                onOpenFiles = { filesId = it },
+                onOpenSettings = { settingsId = it },
+            )
+        }
     } else {
-        ServerDetailScreen(
-            vm = vm,
-            id = id,
-            onBack = { detailId = null },
-            onOpenFiles = { filesId = it },
-            onOpenSettings = { settingsId = it },
-            onOpenMods = { modsId = it },
-        )
+        screenStates.SaveableStateProvider("detail-$id") {
+            ServerDetailScreen(
+                vm = vm,
+                id = id,
+                onBack = { detailId = null },
+                onOpenFiles = { filesId = it },
+                onOpenSettings = { settingsId = it },
+                onOpenMods = { modsId = it },
+            )
+        }
     }
 }

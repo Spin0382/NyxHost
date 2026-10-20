@@ -46,6 +46,29 @@ class ConsoleStoreTest {
     }
 
     @Test
+    fun `total character budget keeps the newest lines`() {
+        val store = store(max = 500)
+        val chunk = "x".repeat(ConsoleStore.MAX_LINE_CHARS)
+        store.appendAll("a", (1..300).map { ConsoleLine("$it:$chunk") })
+
+        val snapshot = store.snapshot("a")
+        assertTrue(snapshot.isNotEmpty())
+        assertTrue(snapshot.size < 300)
+        assertTrue(snapshot.sumOf { it.text.length } <= ConsoleStore.MAX_TOTAL_CHARS)
+        assertTrue(snapshot.last().text.startsWith("300:"))
+    }
+
+    @Test
+    fun `clear resets the character budget`() {
+        val store = store(max = 10)
+        val chunk = "x".repeat(ConsoleStore.MAX_LINE_CHARS)
+        store.appendAll("a", (1..5).map { ConsoleLine(chunk) })
+        store.clear("a")
+        store.append("a", ConsoleLine("nuevo"))
+        assertEquals(listOf("nuevo"), store.snapshot("a").map { it.text })
+    }
+
+    @Test
     fun `clear empties the buffer and bumps the version`() {
         val store = store()
         store.append("a", ConsoleLine("uno"))

@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.derivedStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
@@ -109,7 +110,8 @@ fun SetupWizard(
     var terrariaBuild by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var players by rememberSaveable { mutableStateOf("20") }
-    var memory by rememberSaveable { mutableFloatStateOf(1024f) }
+    // Hoisted state: the slider recomposes only its leaf section, not the whole wizard.
+    val memory = rememberSaveable { mutableFloatStateOf(1024f) }
     var motd by rememberSaveable { mutableStateOf("") }
     var seed by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -191,7 +193,7 @@ fun SetupWizard(
             id = wizardId,
             name = name.ifBlank { "Mi servidor" },
             type = if (isMinecraft) GameType.MINECRAFT else GameType.TERRARIA,
-            memoryMb = memory.toInt().coerceIn(256, 8192),
+            memoryMb = memory.floatValue.toInt().coerceIn(256, 8192),
             maxPlayers = (players.toIntOrNull() ?: 20).coerceIn(1, maxPlayersLimit),
             flavor = cfgFlavor,
             mcVersion = cfgVersion,
@@ -319,7 +321,6 @@ fun SetupWizard(
                     players = players,
                     onPlayers = { players = it.filter(Char::isDigit).take(3) },
                     memory = memory,
-                    onMemory = { memory = it },
                     motd = motd,
                     onMotd = { motd = it },
                     seed = seed,
@@ -600,8 +601,7 @@ private fun ConfigStep(
     onName: (String) -> Unit,
     players: String,
     onPlayers: (String) -> Unit,
-    memory: Float,
-    onMemory: (Float) -> Unit,
+    memory: MutableFloatState,
     motd: String,
     onMotd: (String) -> Unit,
     seed: String,
@@ -700,35 +700,7 @@ private fun ConfigStep(
 
         if (showJvmMemory) {
             Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FieldLabel("Memoria JVM")
-                Text(
-                    "${(memory / 1024f).let { "%.1f".format(it) }} GB",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            Slider(
-                value = memory,
-                onValueChange = onMemory,
-                valueRange = 256f..4096f,
-                steps = 14,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = Color(0xFF232623),
-                ),
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillChip(text = "Bajo · 0.5 GB", selected = memory == 512f, onClick = { onMemory(512f) })
-                PillChip(text = "Recomendado · 1 GB", selected = memory == 1024f, onClick = { onMemory(1024f) })
-                PillChip(text = "Alto · 2 GB", selected = memory == 2048f, onClick = { onMemory(2048f) })
-            }
+            MemorySection(memory)
         } else {
             Spacer(Modifier.height(8.dp))
             Text(
@@ -784,6 +756,42 @@ private fun ConfigStep(
     if (footer != null) {
         Spacer(Modifier.height(24.dp))
         footer()
+    }
+}
+
+/** Leaf collector for the memory slider: dragging must not recompose the rest of the step. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemorySection(memory: MutableFloatState) {
+    val value = memory.floatValue
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FieldLabel("Memoria JVM")
+        Text(
+            "${(value / 1024f).let { "%.1f".format(it) }} GB",
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium,
+        )
+    }
+    Slider(
+        value = value,
+        onValueChange = { memory.floatValue = it },
+        valueRange = 256f..4096f,
+        steps = 14,
+        colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = Color(0xFF232623),
+        ),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PillChip(text = "Bajo · 0.5 GB", selected = value == 512f, onClick = { memory.floatValue = 512f })
+        PillChip(text = "Recomendado · 1 GB", selected = value == 1024f, onClick = { memory.floatValue = 1024f })
+        PillChip(text = "Alto · 2 GB", selected = value == 2048f, onClick = { memory.floatValue = 2048f })
     }
 }
 
@@ -994,8 +1002,11 @@ private fun FeaturedCard(
 
 @Composable
 private fun VersionGrid(options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    // Paper/Vanilla can publish dozens of builds; composing them all blocked the step.
+    var showAll by remember(options) { mutableStateOf(false) }
+    val visible = remember(options, showAll) { if (showAll) options else options.take(MAX_COLLAPSED_VERSIONS) }
     // Chunking is remembered so recompositions do not rebuild the whole grid.
-    val rows = remember(options) { options.chunked(3) }
+    val rows = remember(visible) { visible.chunked(3) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         rows.forEach { rowItems ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1012,8 +1023,15 @@ private fun VersionGrid(options: List<String>, selected: String, onSelect: (Stri
                 }
             }
         }
+        if (!showAll && options.size > MAX_COLLAPSED_VERSIONS) {
+            TextButton(onClick = { showAll = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Ver todas (${options.size})", color = MaterialTheme.colorScheme.primary)
+            }
+        }
     }
 }
+
+private const val MAX_COLLAPSED_VERSIONS = 30
 
 @Composable
 private fun VersionButton(
