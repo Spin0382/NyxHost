@@ -9,9 +9,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Genera un baseline profile del arranque en frío y de la primera interacción con la
- * lista. Sólo ejercita el camino de inicio (sin arrancar ningún servidor) para que el
- * perfil sea estable y no dependa del contenido del usuario.
+ * Genera un baseline profile del arranque, la lista, el detalle/consola, el wizard y el
+ * sheet del túnel. No crea, instala ni modifica servidores: sólo navega por la UI.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -25,10 +24,35 @@ class BaselineProfileGenerator {
         startActivityAndWait()
         device.waitForIdle()
 
-        // Ruta de primer uso: abrir el diálogo de crear servidor y volver.
-        device.findObject(By.text("NyxHost"))?.let {
-            device.wait(Until.hasObject(By.text("Túnel")), 5_000)
+        // First run opens the wizard; skipping is in-memory, so no persisted state changes.
+        device.findObject(By.text("Omitir por ahora"))?.click()
+        device.wait(Until.hasObject(By.text("Túnel")), 5_000)
+        device.waitForIdle()
+
+        // List -> detail -> console. Only reads an existing server, if there is one.
+        device.findObjects(By.textContains("jugadores")).firstOrNull()?.click()
+        device.waitForIdle()
+        if (device.wait(Until.hasObject(By.text("CONSOLA")), 3_000)) {
+            device.waitForIdle()
+            device.pressBack()
+            device.waitForIdle()
         }
+
+        // Create wizard: step 1 (game) and step 2 (software/mods). No install is triggered.
+        device.findObject(By.desc("Nuevo servidor"))?.click()
+        device.waitForIdle()
+        device.findObject(By.text("Minecraft"))?.click()
+        device.waitForIdle()
+        device.findObject(By.textContains("SIGUIENTE"))?.click()
+        device.waitForIdle()
+        device.pressBack()
+        device.pressBack()
+        device.waitForIdle()
+
+        // Tunnel sheet.
+        device.findObject(By.text("Túnel"))?.click()
+        device.waitForIdle()
+        device.pressBack()
         device.waitForIdle()
     }
 
