@@ -107,7 +107,7 @@ fun ServerDetailScreen(
 ) {
     val servers by vm.servers.collectAsStateWithLifecycle()
     val runningMap by vm.running.collectAsStateWithLifecycle()
-    val fsRevision by vm.fsRevision.collectAsStateWithLifecycle()
+    val fsRevision by remember(id) { vm.fsRevision(id) }.collectAsStateWithLifecycle()
     val install by vm.install.collectAsStateWithLifecycle()
     val installServerId by vm.installServerId.collectAsStateWithLifecycle()
     var showDelete by rememberSaveable { mutableStateOf(false) }

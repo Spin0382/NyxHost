@@ -3,6 +3,7 @@ package com.serverbox.runtime
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import org.tukaani.xz.XZInputStream
 
@@ -27,6 +28,11 @@ class RuntimeInstaller(
     private val arch: String by lazy { Elf.aptArch }
     private val incomplete = File(prefixDir.parentFile, "${prefixDir.name}.incomplete")
     private val mirrorFile = File(cacheDir, "apt-mirror")
+    private val indexLock = Any()
+    private val installLock = Any()
+
+    private var cachedIndex: Pair<String, PackageIndex>? = null
+    private var cachedIndexAt = 0L
 
     val javaBin: File get() = File(prefixDir, "usr/bin/java")
     val monoBin: File get() = File(prefixDir, "usr/bin/mono")
@@ -46,11 +52,22 @@ class RuntimeInstaller(
     /** Termux openjdk has no usr/bin/java; the deb postinst creates it and we do not run it. */
     fun javaExecutable(): File? = javaBin.takeIf { it.isFile } ?: javaFallback()
 
+    /** Major release of the JVM currently linked in the prefix (null when missing). */
+    fun installedJavaMajor(): Int? {
+        val java = javaExecutable() ?: return null
+        val path = runCatching { java.canonicalFile.absolutePath }.getOrNull() ?: return null
+        return majorFromPath(path)
+    }
+
+    private fun majorFromPath(path: String): Int? =
+        Regex("(?:java|jdk|openjdk)-(\\d+)").find(path)?.groupValues?.get(1)?.toIntOrNull()
+
     private fun javaFallback(): File? =
         File(prefixDir, "usr/lib/jvm").listFiles()
             ?.asSequence()
             ?.map { File(it, "bin/java") }
-            ?.firstOrNull { it.isFile }
+            ?.filter { it.isFile }
+            ?.maxByOrNull { majorFromPath(it.absolutePath) ?: 0 }
 
     /** A prefix interrupted mid-extraction has the binary but not the BCL. */
     fun isMonoInstalled(): Boolean =
@@ -70,27 +87,44 @@ class RuntimeInstaller(
         bin.isFile && bin.canExecute() && !Elf.isForeign(bin)
 
     /**
-     * Java preference mirrors the community Termux scripts: 1.20.5+ prefers OpenJDK 21,
-     * everything else OpenJDK 17 first. Falls back to the other, then to newer releases.
+     * Java preference follows Mojang's metadata: 1.20.5+ needs 21 and 26.x needs 25.
+     * [requiredMajor] lets the caller pass the exact value fetched from the version JSON.
+     * Newer fallbacks are allowed, but never an older JVM than the server requires.
      */
-    fun installJava(mcVersion: String = "", onProgress: (String, Float) -> Unit) = install(
-        javaCandidates(mcVersion),
-        onProgress,
-    )
+    fun installJava(
+        mcVersion: String = "",
+        requiredMajor: Int? = null,
+        onProgress: (String, Float) -> Unit,
+    ) = install(javaCandidates(mcVersion, requiredMajor), onProgress)
 
-    internal fun javaCandidates(mcVersion: String): List<String> {
+    internal fun javaCandidates(mcVersion: String, requiredMajor: Int? = null): List<String> {
+        val required = requiredMajor?.takeIf { it > 0 } ?: recommendedJavaMajor(mcVersion)
+        val order = when {
+            required >= 25 -> listOf(25)
+            required >= 21 -> listOf(21, 25)
+            else -> listOf(17, 21, 25)
+        }
+        return order.map { "openjdk-$it" }
+    }
+
+    /** Offline fallback when Mojang's version JSON cannot be fetched. */
+    internal fun recommendedJavaMajor(mcVersion: String): Int {
+        if (mcVersion.isBlank()) return 25
         val parts = mcVersion.split(".")
+        val major = parts.firstOrNull()?.toIntOrNull() ?: return 25
+        // Calendar versions (26.x+) all ship the latest JVM requirement.
+        if (major != 1) return 25
         val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
         val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
-        val prefer21 = minor >= 21 || (minor == 20 && patch >= 5)
-        val primary = if (prefer21) listOf("openjdk-21") else listOf("openjdk-17")
-        val secondary = if (prefer21) listOf("openjdk-17") else listOf("openjdk-21")
-        return primary + secondary + listOf("openjdk-25")
+        return if (minor >= 21 || (minor == 20 && patch >= 5)) 21 else 17
     }
 
     fun installMono(onProgress: (String, Float) -> Unit) = install(listOf("mono"), onProgress)
 
-    private fun install(candidates: List<String>, onProgress: (String, Float) -> Unit): List<DebPackage> {
+    private fun install(candidates: List<String>, onProgress: (String, Float) -> Unit): List<DebPackage> =
+        synchronized(installLock) { installLocked(candidates, onProgress) }
+
+    private fun installLocked(candidates: List<String>, onProgress: (String, Float) -> Unit): List<DebPackage> {
         val (repo, index) = fetchIndex(candidates)
         val root = index.firstAvailable(candidates)
             ?: throw InstallException("El repositorio no publica ninguno de: ${candidates.joinToString()}")
@@ -135,29 +169,30 @@ class RuntimeInstaller(
         return closure
     }
 
-    /** Recreates the usr/bin/java alternative that the deb postinst would have made. */
+    /** Recreates (or repoints) the usr/bin/java alternative the deb postinst would make. */
     private fun linkJava(rootName: String) {
-        if (javaBin.isFile) return
         val jvmRoot = File(prefixDir, "usr/lib/jvm")
-        val expected = when {
-            rootName.contains("21") -> "java-21-openjdk"
-            rootName.contains("17") -> "java-17-openjdk"
-            rootName.contains("25") -> "java-25-openjdk"
-            else -> null
-        }
-        val jdk = listOfNotNull(expected)
-            .map { File(jvmRoot, it) }
-            .firstOrNull { File(it, "bin/java").isFile }
-            ?: jvmRoot.listFiles()?.firstOrNull { File(it, "bin/java").isFile }
+        val expectedVersion = Regex("openjdk-(\\d+)").find(rootName)?.groupValues?.get(1)
+        val jdks = jvmRoot.listFiles()
+            ?.filter { File(it, "bin/java").isFile }
+            ?.sortedByDescending { majorFromPath(it.absolutePath) ?: 0 }
+            .orEmpty()
+        val jdk = expectedVersion
+            ?.let { version -> jdks.firstOrNull { it.name == "java-$version-openjdk" } }
+            ?: jdks.firstOrNull()
             ?: return
+        val target = File("../lib/jvm/${jdk.name}/bin/java").toPath()
         javaBin.parentFile?.mkdirs()
-        runCatching { java.nio.file.Files.deleteIfExists(javaBin.toPath()) }
-        runCatching {
-            java.nio.file.Files.createSymbolicLink(
-                javaBin.toPath(),
-                File("../lib/jvm/${jdk.name}/bin/java").toPath(),
-            )
+        // Only replace our own symlink; never clobber a real java binary.
+        if (java.nio.file.Files.isSymbolicLink(javaBin.toPath())) {
+            if (runCatching { java.nio.file.Files.readSymbolicLink(javaBin.toPath()) }.getOrNull() == target) {
+                return
+            }
+            runCatching { java.nio.file.Files.deleteIfExists(javaBin.toPath()) }
+        } else if (javaBin.exists()) {
+            return
         }
+        runCatching { java.nio.file.Files.createSymbolicLink(javaBin.toPath(), target) }
     }
 
     /** Catches a prefix that has the right ELF but cannot actually start. */
@@ -192,6 +227,12 @@ class RuntimeInstaller(
             if (!isJavaInstalled() || jdk == null || required.any { !nonEmpty(File(jdk, it)) }) {
                 throw InstallException("La instalación de Java está incompleta.")
             }
+            val requiredMajor = candidates.firstNotNullOfOrNull {
+                Regex("openjdk-(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull()
+            }
+            if (requiredMajor != null && (installedJavaMajor() ?: 0) < requiredMajor) {
+                throw InstallException("Java $requiredMajor no quedó activo en el runtime.")
+            }
         }
     }
 
@@ -216,6 +257,15 @@ class RuntimeInstaller(
 
     /** Returns the mirror that answered quickly and the parsed index. */
     private fun fetchIndex(candidates: List<String>): Pair<String, PackageIndex> {
+        synchronized(indexLock) {
+            val cached = cachedIndex
+            if (cached != null &&
+                System.currentTimeMillis() - cachedIndexAt < INDEX_TTL_MS &&
+                cached.second.firstAvailable(candidates) != null
+            ) {
+                return cached
+            }
+        }
         var last: Exception? = null
         val packages = "dists/stable/main/binary-$arch/Packages"
         for (repo in orderedMirrors()) {
@@ -233,8 +283,14 @@ class RuntimeInstaller(
                 continue
             }
             if (index.firstAvailable(candidates) != null) {
-                mirrorFile.parentFile?.mkdirs()
-                runCatching { mirrorFile.writeText(repo) }
+                synchronized(indexLock) {
+                    cachedIndex = repo to index
+                    cachedIndexAt = System.currentTimeMillis()
+                }
+                if (mirrorFile.takeIf { it.isFile }?.readText()?.trim() != repo) {
+                    mirrorFile.parentFile?.mkdirs()
+                    runCatching { mirrorFile.writeText(repo) }
+                }
                 return repo to index
             }
         }
@@ -266,8 +322,8 @@ class RuntimeInstaller(
                 }
                 return file
             } catch (e: Exception) {
+                // download() removes only its own .part; never touch other installers' cache.
                 last = e
-                cacheDir.listFiles()?.forEach { if (it.name.endsWith(".part")) it.delete() }
             }
         }
         throw InstallException("Descarga fallida de ${pkg.name}: ${last?.message}", last)
@@ -317,6 +373,12 @@ class RuntimeInstaller(
             if (total > 0 && done != total) {
                 throw InstallException("Descarga incompleta de ${pkg.name}: $done/$total bytes")
             }
+            if (pkg.sha256.isNotBlank()) {
+                val actual = sha256(part)
+                if (!actual.equals(pkg.sha256, ignoreCase = true)) {
+                    throw InstallException("SHA-256 incorrecto para ${pkg.name}")
+                }
+            }
         } catch (e: Exception) {
             part.delete()
             throw if (e is SlowMirrorException) e
@@ -342,14 +404,31 @@ class RuntimeInstaller(
             cached.delete()
             return null
         }
+        if (pkg.sha256.isNotBlank() && !sha256(cached).equals(pkg.sha256, ignoreCase = true)) {
+            cached.delete()
+            return null
+        }
         return cached
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
     /** Drops legacy/other-ABI debs; Terraria zips and other cache files are untouched. */
     private fun pruneCache() {
         cacheDir.listFiles()?.forEach { file ->
             if (!file.isFile) return@forEach
-            val stale = file.name.endsWith(".part") ||
+            val stale = file.name.endsWith(".deb.part") ||
                 (file.name.endsWith(".deb") && !file.name.endsWith("_$arch.deb"))
             if (stale) file.delete()
         }
@@ -375,6 +454,7 @@ class RuntimeInstaller(
 
     companion object {
         private const val MIN_BYTES_PER_SECOND = 24_000L
+        private const val INDEX_TTL_MS = 30 * 60 * 1000L
 
         private val MIRRORS = listOf(
             "https://packages.termux.dev/apt/termux-main/",

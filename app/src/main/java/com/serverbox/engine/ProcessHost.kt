@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
+import java.io.File
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -26,12 +28,14 @@ import java.util.concurrent.TimeUnit
 class ProcessHost(
     private val console: ConsoleStore,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val pidDir: File = File(System.getProperty("java.io.tmpdir"), "serverbox-run"),
 ) {
 
     private val _running = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val running: StateFlow<Map<String, Boolean>> = _running
 
     private val processes = ConcurrentHashMap<String, Process>()
+    private val pidFiles = ConcurrentHashMap<String, File>()
     private val commands = ConcurrentHashMap<String, Channel<String>>()
     private val lock = Any()
 
@@ -43,13 +47,16 @@ class ProcessHost(
     fun start(config: ServerConfig, spec: LaunchSpec): Boolean {
         synchronized(lock) {
             if (processes.containsKey(config.id)) return false
+            runCatching { pidDir.mkdirs() }
+            val pidFile = File(pidDir, "${config.id}-${UUID.randomUUID()}.pid")
             val process = try {
-                ProcessBuilder(spec.command)
+                ProcessBuilder(wrap(spec.command, pidFile))
                     .directory(spec.workDir)
                     .redirectErrorStream(false)
                     .apply { spec.env.forEach { (key, value) -> environment()[key] = value } }
                     .start()
             } catch (e: Exception) {
+                pidFile.delete()
                 console.append(
                     config.id,
                     ConsoleLine("> No se pudo arrancar: ${e.message ?: e.javaClass.simpleName}", isError = true),
@@ -58,32 +65,40 @@ class ProcessHost(
             }
 
             processes[config.id] = process
+            pidFiles[config.id] = pidFile
             _running.value = _running.value + (config.id to true)
+            val pid = ProcessTree.waitForPid(pidFile, 400)
             console.append(
                 config.id,
-                ConsoleLine("> Servidor \"${config.name}\" arrancado (pid ${pidOf(process)})", isSystem = true),
+                ConsoleLine("> Servidor \"${config.name}\" arrancado (pid ${pid ?: "?"})", isSystem = true),
             )
 
             val inbound = Channel<String>(COMMAND_QUEUE_CAPACITY)
             commands[config.id] = inbound
-            scope.launch { pump(config.id, process.inputStream.bufferedReader(), isError = false) }
-            scope.launch { pump(config.id, process.errorStream.bufferedReader(), isError = true) }
+            scope.launch {
+                pump(
+                    config.id,
+                    process.inputStream.reader(Charsets.UTF_8).buffered(64 * 1024),
+                    isError = false,
+                )
+            }
+            scope.launch {
+                pump(
+                    config.id,
+                    process.errorStream.reader(Charsets.UTF_8).buffered(64 * 1024),
+                    isError = true,
+                )
+            }
             scope.launch { pumpCommands(config.id, inbound) }
             scope.launch { awaitExit(config.id, process) }
             return true
         }
     }
 
-    /** Polite stop: SIGTERM, then SIGKILL after 5s. */
     fun stop(id: String) {
         val process = processes[id] ?: return
-        scope.launch {
-            process.destroy()
-            if (!process.waitFor(5, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                process.waitFor(2, TimeUnit.SECONDS)
-            }
-        }
+        val pidFile = pidFiles[id]
+        scope.launch { terminateTree(process, pidFile) }
     }
 
     fun stopAll() = runningIds().forEach { stop(it) }
@@ -127,13 +142,79 @@ class ProcessHost(
             // The IO scope was cancelled; the child may still be alive, but the handler
             // must not stay registered forever.
         } finally {
-            commands.remove(id)?.close()
             synchronized(lock) {
-                processes.remove(id)
-                _running.value = _running.value - id
+                if (processes[id] === process) {
+                    commands.remove(id)?.close()
+                    processes.remove(id)
+                    pidFiles.remove(id)?.delete()
+                    _running.value = _running.value - id
+                }
             }
         }
         console.append(id, ConsoleLine("> Servidor detenido (código ${code ?: "?"})", isSystem = true))
+    }
+
+    /**
+     * Android's Process has no usable pid()/toHandle(), so the wrapper writes its PID
+     * before exec. Descendants are read from /proc and killed explicitly; otherwise a
+     * Forge/NeoForge run.sh shell exits but its Java child keeps running.
+     */
+    private fun terminateTree(process: Process, pidFile: File?) {
+        val root = pidFile?.let { ProcessTree.waitForPid(it, 1500) }
+        val rootStart = root?.let { ProcessTree.startTicks(it) }
+
+        if (root == null || rootStart == null) {
+            // No PID file (old install or a failed wrapper): best effort.
+            runCatching { process.destroy() }
+            if (!process.waitFor(KILL_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                runCatching { process.destroyForcibly() }
+            }
+            pidFile?.delete()
+            return
+        }
+
+        val known = LinkedHashSet<Int>()
+        fun capture() {
+            known.add(root)
+            ProcessTree.descendants(root).forEach { known.add(it) }
+        }
+
+        capture()
+        // Deepest first: children cannot respawn behind a parent that is already gone.
+        known.toList().asReversed().forEach { ProcessTree.signal(it, SIGNAL_TERM) }
+
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(GRACEFUL_WAIT_SECONDS)
+        while (System.nanoTime() < deadline) {
+            if (sameRoot(root, rootStart)) capture()
+            if (known.none { ProcessTree.exists(it) }) break
+            try {
+                Thread.sleep(50)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+
+        // Only signal the root again if the PID still belongs to the same process.
+        if (sameRoot(root, rootStart)) known.add(root)
+        known.filter { ProcessTree.exists(it) }.forEach { ProcessTree.signal(it, SIGNAL_KILL) }
+        runCatching { process.destroyForcibly() }
+        runCatching { process.waitFor(KILL_WAIT_SECONDS, TimeUnit.SECONDS) }
+        pidFile?.delete()
+    }
+
+    private fun sameRoot(pid: Int, startTicks: Long): Boolean =
+        ProcessTree.exists(pid) && ProcessTree.startTicks(pid) == startTicks
+
+    /** Writes the shell PID before replacing itself with the real command. */
+    private fun wrap(command: List<String>, pidFile: File): List<String> {
+        val shell = if (File("/system/bin/sh").canExecute()) "/system/bin/sh" else "sh"
+        return listOf(
+            shell,
+            "-c",
+            "echo \$\$ > \"\$1\"; shift; exec \"\$@\"",
+            shell,
+            pidFile.absolutePath,
+        ) + command
     }
 
     private fun pump(id: String, reader: BufferedReader, isError: Boolean) {
@@ -161,14 +242,12 @@ class ProcessHost(
         }
     }
 
-    private fun pidOf(process: Process): String =
-        runCatching {
-            val pid = Process::class.java.getMethod("pid").invoke(process)
-            pid?.toString() ?: "?"
-        }.getOrElse { "?" }
-
     private companion object {
         const val BATCH_SIZE = 64
         const val COMMAND_QUEUE_CAPACITY = 64
+        const val SIGNAL_TERM = 15
+        const val SIGNAL_KILL = 9
+        const val GRACEFUL_WAIT_SECONDS = 5L
+        const val KILL_WAIT_SECONDS = 2L
     }
 }

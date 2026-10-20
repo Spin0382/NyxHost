@@ -65,6 +65,7 @@ object DebExtractor {
 
     internal fun extractTar(input: java.io.InputStream, prefixRoot: File, rootPath: String): Int {
         val scratch = ByteArray(8 * 1024)
+        val copyBuffer = ByteArray(64 * 1024)
         var count = 0
         val header = ByteArray(512)
         var longName: String? = null
@@ -122,7 +123,7 @@ object DebExtractor {
                 }
                 else -> {
                     target.parentFile?.mkdirs()
-                    copyExactly(input, target.outputStream(), size)
+                    copyExactly(input, target.outputStream(), size, copyBuffer)
                     skipFully(input, padding(size), scratch)
                     if (mode and 0b001_001_001 != 0) target.setExecutable(true, false)
                 }
@@ -192,9 +193,13 @@ object DebExtractor {
         }
     }
 
-    private fun copyExactly(input: java.io.InputStream, output: java.io.OutputStream, size: Int) {
+    private fun copyExactly(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        size: Int,
+        buffer: ByteArray,
+    ) {
         output.use { out ->
-            val buffer = ByteArray(64 * 1024)
             var remaining = size
             while (remaining > 0) {
                 val n = input.read(buffer, 0, minOf(buffer.size, remaining))

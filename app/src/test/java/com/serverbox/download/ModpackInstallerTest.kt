@@ -16,7 +16,8 @@ class ModpackInstallerTest {
           "dependencies": { "minecraft": "1.21.4", "fabric-loader": "0.16.9" },
           "files": [
             { "path": "mods/lithium.jar", "downloads": ["https://cdn.modrinth.com/data/lithium.jar"],
-              "hashes": { "sha1": "aaa", "sha512": "bbb" }, "env": { "client": "required", "server": "required" } },
+              "hashes": { "sha1": "aaa", "sha512": "bbb" }, "fileSize": 123,
+              "env": { "client": "required", "server": "required" } },
             { "path": "mods/sodium.jar", "downloads": ["https://cdn.modrinth.com/data/sodium.jar"],
               "hashes": { "sha1": "ccc" }, "env": { "client": "required", "server": "unsupported" } },
             { "path": "../evil.jar", "downloads": ["https://x/evil.jar"], "hashes": { "sha1": "ddd" }, "env": {} },
@@ -45,6 +46,9 @@ class ModpackInstallerTest {
         val settings = plan.files.first { it.path == "config/settings.toml" }
         assertEquals("eee", settings.hash)
         assertEquals("SHA-512", settings.algorithm)
+        assertEquals(123L, lithium.size)
+        assertTrue(lithium.required)
+        assertFalse(settings.required)
     }
 
     @Test

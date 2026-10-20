@@ -2,6 +2,11 @@ package com.serverbox.download
 
 import com.serverbox.model.ServerFlavor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -11,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.zip.ZipFile
 
 /**
@@ -25,6 +31,8 @@ object ModpackInstaller {
         val url: String,
         val hash: String,
         val algorithm: String,
+        val size: Long = -1,
+        val required: Boolean = true,
     )
 
     data class PackIndex(
@@ -44,15 +52,24 @@ object ModpackInstaller {
     ): PackIndex = withContext(Dispatchers.IO) {
         onProgress("Descargando pack…", 0f)
         val archive = File(dir, "pack.mrpack")
-        Http.downloadTo(archive, version.fileUrl, version.sha1, { _, fraction ->
-            onProgress("Descargando pack…", fraction * 0.9f)
-        })
-        val indexText = ZipFile(archive).use { zip ->
-            val entry = zip.getEntry("modrinth.index.json")
-                ?: throw IllegalStateException("El pack no contiene modrinth.index.json")
-            zip.getInputStream(entry).use { it.readBytes().decodeToString() }
+        Http.downloadTo(
+            archive,
+            version.fileUrl,
+            version.sha1,
+            { _, fraction -> onProgress("Descargando pack…", fraction * 0.9f) },
+            expectedSize = version.size,
+        )
+        try {
+            val indexText = ZipFile(archive).use { zip ->
+                val entry = zip.getEntry("modrinth.index.json")
+                    ?: throw IllegalStateException("El pack no contiene modrinth.index.json")
+                zip.getInputStream(entry).use { it.readBytes().decodeToString() }
+            }
+            parseIndex(indexText, archive, version.fileName)
+        } catch (e: Exception) {
+            archive.delete()
+            throw e
         }
-        parseIndex(indexText, archive, version.fileName)
     }
 
     internal fun parseIndex(jsonText: String, archive: File, fallbackName: String): PackIndex {
@@ -88,11 +105,15 @@ object ModpackInstaller {
         val hashes = obj["hashes"]?.jsonObject
         val sha1 = hashes?.get("sha1")?.jsonPrimitive?.contentOrNull.orEmpty()
         val sha512 = hashes?.get("sha512")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val serverEnv = env?.get("server")?.jsonPrimitive?.contentOrNull
         return PackFile(
             path = path,
             url = url,
             hash = sha1.ifBlank { sha512 },
             algorithm = if (sha1.isNotBlank()) "SHA-1" else "SHA-512",
+            size = obj["fileSize"]?.jsonPrimitive?.longOrNull ?: -1,
+            // Modrinth defaults to required; only an explicit "optional" may be skipped.
+            required = serverEnv != "optional",
         )
     }
 
@@ -112,31 +133,67 @@ object ModpackInstaller {
         javaPath: String?,
         onProgress: (String, Float) -> Unit,
     ): List<String> = withContext(Dispatchers.IO) {
-        val warnings = mutableListOf<String>()
+        val warnings = ConcurrentLinkedQueue<String>()
+        val progressLock = Any()
+        fun report(label: String, fraction: Float) {
+            synchronized(progressLock) { onProgress(label, fraction) }
+        }
         try {
-            onProgress("Instalando ${index.flavor.label} ${index.mcVersion}…", 0f)
+            report("Instalando ${index.flavor.label} ${index.mcVersion}…", 0f)
             McDownloaders.install(
                 index.flavor,
                 index.mcVersion,
                 dir,
                 javaPath,
-                { label, fraction -> onProgress(label, fraction * 0.45f) },
+                { label, fraction -> report(label, fraction * 0.45f) },
                 index.loaderVersion,
             )
             val total = index.files.size.coerceAtLeast(1)
-            index.files.forEachIndexed { number, file ->
-                val share = 0.45f + 0.4f * number / total
-                onProgress("Archivos del pack (${number + 1}/${index.files.size})…", share)
-                runCatching { Http.downloadTo(File(dir, file.path), file.url, file.hash, { _, _ -> }, file.algorithm) }
-                    .onFailure { warnings += "Omitido ${file.path.substringAfterLast('/')}: ${it.message}" }
+            val gate = Semaphore(3)
+            coroutineScope {
+                index.files.mapIndexed { number, file ->
+                    async {
+                        gate.withPermit {
+                            val share = 0.45f + 0.4f * number / total
+                            report("Archivos del pack (${number + 1}/${index.files.size})…", share)
+                            if (file.hash.isBlank()) {
+                                if (file.required) {
+                                    throw IllegalStateException(
+                                        "El archivo obligatorio ${file.path} no tiene checksum",
+                                    )
+                                }
+                                warnings += "Omitido ${file.path.substringAfterLast('/')}: sin checksum"
+                            } else {
+                                try {
+                                    Http.downloadTo(
+                                        File(dir, file.path),
+                                        file.url,
+                                        file.hash,
+                                        { _, _ -> },
+                                        file.algorithm,
+                                        file.size,
+                                    )
+                                } catch (e: Exception) {
+                                    if (file.required) {
+                                        throw IllegalStateException(
+                                            "No se pudo instalar ${file.path}: ${e.message}",
+                                            e,
+                                        )
+                                    }
+                                    warnings += "Omitido ${file.path.substringAfterLast('/')}: ${e.message}"
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
             }
-            onProgress("Extrayendo overrides…", 0.85f)
+            report("Extrayendo overrides…", 0.85f)
             extractOverrides(index.archive, dir)
-            onProgress("Pack listo", 1f)
+            report("Pack listo", 1f)
         } finally {
             index.archive.delete()
         }
-        warnings
+        warnings.toList()
     }
 
     private fun extractOverrides(archive: File, dir: File) {

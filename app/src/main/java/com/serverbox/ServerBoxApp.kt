@@ -33,7 +33,11 @@ class ServerBoxApp : Application() {
         super.onCreate()
         repository = ServerRepository(File(filesDir, "servers"))
         console = ConsoleStore()
-        processHost = ProcessHost(console, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        processHost = ProcessHost(
+            console,
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            File(filesDir, "run"),
+        )
         runtimeInstaller = RuntimeInstaller(File(filesDir, "prefix"), File(filesDir, "cache"))
         terrariaInstaller = TerrariaInstaller(File(filesDir, "cache"))
         playit = PlayitManager(File(filesDir, "playit"), console)

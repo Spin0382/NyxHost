@@ -10,7 +10,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Tiny icon loader for Modrinth project logos: memory LRU + disk cache, honoring the same
@@ -20,18 +22,32 @@ object ModrinthIcons {
 
     private val memory = LruCache<String, Bitmap>(48)
     private val lock = Any()
+    private val fileLocks = ConcurrentHashMap<String, Any>()
 
     suspend fun load(context: Context, url: String): ImageBitmap? = withContext(Dispatchers.IO) {
         synchronized(lock) { memory.get(url) }?.let { return@withContext it.asImageBitmap() }
         val dir = File(context.cacheDir, "modrinth-icons").apply { mkdirs() }
         val file = File(dir, sha1(url) + ".webp")
         val bitmap = try {
-            if (file.exists()) {
-                BitmapFactory.decodeFile(file.absolutePath)
-            } else {
-                val bytes = Http.getBytes(url)
-                file.writeBytes(bytes)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            // Serialize writers for the same URL; different icons still download in parallel.
+            synchronized(fileLocks.computeIfAbsent(url) { Any() }) {
+                val cached = if (file.isFile) BitmapFactory.decodeFile(file.absolutePath) else null
+                if (cached != null) {
+                    cached
+                } else {
+                    // A truncated/HTML response used to stay in the cache forever.
+                    file.delete()
+                    val bytes = Http.getBytes(url)
+                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        ?: throw IOException("Icono inválido")
+                    val tmp = File(dir, file.name + ".part")
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(file)) {
+                        tmp.copyTo(file, overwrite = true)
+                        tmp.delete()
+                    }
+                    decoded
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -44,5 +60,5 @@ object ModrinthIcons {
 
     private fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 }

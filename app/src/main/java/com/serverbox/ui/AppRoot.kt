@@ -31,11 +31,11 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     BackHandler(enabled = filesId != null || settingsId != null || detailId != null || modsId != null) {
         when {
             filesId != null -> filesId = null
+            modsId != null -> modsId = null
             settingsId != null -> {
                 settingsId?.let { screenStates.removeState("settings-$it") }
                 settingsId = null
             }
-            modsId != null -> modsId = null
             else -> detailId = null
         }
     }
@@ -43,6 +43,12 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     val filesFor = filesId
     if (filesFor != null) {
         FileManagerScreen(vm = vm, serverId = filesFor, onBack = { filesId = null })
+        return
+    }
+
+    val modsFor = modsId
+    if (modsFor != null) {
+        AddonsScreen(vm = vm, serverId = modsFor, onBack = { modsId = null })
         return
     }
 
@@ -60,12 +66,6 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                 onOpenMods = { modsId = it },
             )
         }
-        return
-    }
-
-    val modsFor = modsId
-    if (modsFor != null) {
-        AddonsScreen(vm = vm, serverId = modsFor, onBack = { modsId = null })
         return
     }
 

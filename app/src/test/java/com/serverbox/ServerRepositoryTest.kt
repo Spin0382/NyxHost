@@ -73,6 +73,24 @@ class ServerRepositoryTest {
     fun `corrupt index degrades to empty list`() {
         java.io.File(tmp.root, "servers.json").writeText("{ not json")
         assertTrue(repo().list().isEmpty())
+        assertTrue(java.io.File(tmp.root, "servers.json.corrupt").isFile)
+    }
+
+    @Test
+    fun `corrupt index recovers from the last complete backup`() {
+        val repository = repo()
+        val config = ServerConfig.create(name = "Respaldo", type = GameType.MINECRAFT)
+        repository.save(config)
+        val index = java.io.File(tmp.root, "servers.json")
+        java.io.File(tmp.root, "servers.json.bak").writeText(index.readText())
+        index.writeText("{ roto")
+
+        val reloaded = ServerRepository(tmp.root)
+
+        assertEquals(1, reloaded.list().size)
+        assertEquals("Respaldo", reloaded.list()[0].name)
+        assertTrue(index.isFile)
+        assertTrue(java.io.File(tmp.root, "servers.json.corrupt").isFile)
     }
 }
 

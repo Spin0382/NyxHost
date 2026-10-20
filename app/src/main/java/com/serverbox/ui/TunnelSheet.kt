@@ -46,6 +46,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -140,6 +142,11 @@ fun TunnelSheet(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { vm.refreshPlayitInstalled() }
         // Fetches a fresh status on open so the slower background cadence is not perceived.
+        vm.refreshPlayitStatus()
+    }
+
+    // The user leaves to the browser and comes back without the sheet leaving composition.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.refreshPlayitStatus()
     }
 

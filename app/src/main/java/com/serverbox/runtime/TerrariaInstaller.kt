@@ -52,6 +52,7 @@ class TerrariaInstaller(private val cacheDir: File) {
                 .filter { !it.isDirectory && it.name.startsWith(linuxPrefix) }
                 .toList()
             totalBytes = entries.sumOf { it.size }
+            val buffer = ByteArray(64 * 1024)
             for (entry in entries) {
                 val rel = entry.name.removePrefix(buildPrefix)
                 if (rel.isBlank() || rel.split('/').any { it == ".." }) continue
@@ -65,7 +66,13 @@ class TerrariaInstaller(private val cacheDir: File) {
                 val target = File(serverDir, rel)
                 target.parentFile?.mkdirs()
                 archive.getInputStream(entry).use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
+                    target.outputStream().use { output ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                        }
+                    }
                 }
                 target.setExecutable(true, false)
                 extracted++
@@ -84,14 +91,20 @@ class TerrariaInstaller(private val cacheDir: File) {
         val cached = File(cacheDir, version.zipName)
         if (!cached.isFile || cached.length() == 0L) return null
         val marker = File(cacheDir, version.zipName + COMPLETE_SUFFIX)
-        if (marker.isFile) return cached
-        // Cache written by an older app version: accept it only if the zip actually opens
-        // (a truncated zip fails to read its central directory).
+        // The marker alone is not proof: a zip corrupted after the marker was written
+        // would still be extracted and fail halfway. Opening it reads the central
+        // directory and rejects truncation without decompressing the whole archive.
         return runCatching {
-            java.util.zip.ZipFile(cached).use { }
-            marker.writeText("ok")
+            java.util.zip.ZipFile(cached).use { zip ->
+                if (zip.size() == 0) error("zip vacío")
+            }
+            if (!marker.isFile) marker.writeText("ok")
             cached
-        }.getOrNull()
+        }.getOrElse {
+            cached.delete()
+            marker.delete()
+            null
+        }
     }
 
     private fun downloadZip(version: Release, onProgress: (String, Float) -> Unit): File {

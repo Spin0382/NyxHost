@@ -107,7 +107,7 @@ fun AddonsScreen(
     onBack: () -> Unit,
 ) {
     val servers by vm.servers.collectAsStateWithLifecycle()
-    val fsRevision by vm.fsRevision.collectAsStateWithLifecycle()
+    val fsRevision by remember(serverId) { vm.fsRevision(serverId) }.collectAsStateWithLifecycle()
     val config = servers.firstOrNull { it.id == serverId }
     if (config == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -154,10 +154,13 @@ fun AddonsScreen(
     var searching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var installedProjects by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val installedNames = remember(addonFiles) { addonFiles.map { it.name.lowercase() } }
 
-    fun isInstalled(hit: Modrinth.Hit): Boolean =
-        hit.projectId in installedProjects ||
-            addonFiles.any { it.name.lowercase().startsWith(hit.slug.lowercase()) }
+    fun isInstalled(hit: Modrinth.Hit): Boolean {
+        if (hit.projectId in installedProjects) return true
+        val slug = hit.slug.lowercase()
+        return installedNames.any { it.startsWith(slug) }
+    }
 
     LaunchedEffect(gameVersion) { page = 0 }
     LaunchedEffect(searchTick, gameVersion) {

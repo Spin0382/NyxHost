@@ -17,12 +17,14 @@ import com.serverbox.ServerBoxApp
 import com.serverbox.data.ConsoleLine
 import com.serverbox.engine.Engines
 import com.serverbox.engine.JvmLocator
-import com.serverbox.engine.LaunchException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Foreground service that owns server lifecycle while servers are running, so Android
@@ -32,7 +34,18 @@ class ServerService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wakeLock: PowerManager.WakeLock? = null
-    private var hadRunning = false
+
+    @Volatile
+    private var foregroundActive = false
+
+    @Volatile
+    private var startInProgress = 0
+
+    @Volatile
+    private var lastStartId = 0
+
+    private val startingIds = ConcurrentHashMap.newKeySet<String>()
+    private val stopRequested = ConcurrentHashMap.newKeySet<String>()
 
     private val app get() = ServerBoxApp.from(this)
 
@@ -44,31 +57,50 @@ class ServerService : Service() {
         scope.launch {
             app.processHost.running.collect { state ->
                 if (state.isNotEmpty()) {
-                    hadRunning = true
                     acquireWakeLock()
                     notifyState(state.keys)
-                } else if (hadRunning) {
-                    hadRunning = false
-                    releaseWakeLock()
-                    stopForegroundCompat()
-                    stopSelf()
+                } else {
+                    stopIfIdle()
                 }
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_START -> {
                 // Foreground must be reached within 5s of startForegroundService, even on failure.
                 startForegroundCompat()
-                intent.getStringExtra(EXTRA_ID)?.let { startServer(it) }
+                val id = intent.getStringExtra(EXTRA_ID)
+                if (id == null) {
+                    stopIfIdle()
+                } else {
+                    stopRequested.remove(id)
+                    if (startingIds.add(id)) {
+                        startInProgress++
+                        scope.launch {
+                            try {
+                                startServer(id)
+                            } finally {
+                                startingIds.remove(id)
+                                startInProgress--
+                                stopIfIdle()
+                            }
+                        }
+                    } else {
+                        stopIfIdle()
+                    }
+                }
             }
             ACTION_STOP -> intent.getStringExtra(EXTRA_ID)?.let { id ->
+                stopRequested.add(id)
                 app.processHost.stop(id)
                 stopIfIdle()
             }
             ACTION_STOP_ALL -> {
+                stopRequested.addAll(startingIds)
+                stopRequested.addAll(app.processHost.runningIds())
                 app.processHost.stopAll()
                 stopIfIdle()
             }
@@ -76,31 +108,41 @@ class ServerService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startServer(id: String) {
-        val config = app.repository.get(id) ?: return stopIfIdle()
-        val dir = app.repository.rootDirFor(id)
+    private suspend fun startServer(id: String) {
         try {
-            Engines.prepare(config, dir)
-            // isMonoInstalled also rejects a prefix built for another ABI, which would
-            // otherwise fail later with an opaque "Exec format error".
-            val monoPath = app.runtimeInstaller.monoExecutable()
-                .takeIf { app.runtimeInstaller.isMonoInstalled() }?.absolutePath
-            val spec = Engines.build(config, dir, JvmLocator.locate(app), monoPath)
-            acquireWakeLock()
-            // start() reports exec failures as false; without this the service would keep a
-            // foreground notification and a wake lock with no process behind it.
-            if (!app.processHost.start(config, spec)) stopIfIdle()
-        } catch (e: LaunchException) {
-            app.console.append(id, ConsoleLine("> ${e.message}", isError = true))
-            stopIfIdle()
+            withContext(Dispatchers.IO) {
+                val config = app.repository.get(id) ?: return@withContext
+                val dir = app.repository.rootDirFor(id)
+                Engines.prepare(config, dir)
+                // isMonoInstalled also rejects a prefix built for another ABI, which would
+                // otherwise fail later with an opaque "Exec format error".
+                val monoPath = app.runtimeInstaller.monoExecutable()
+                    .takeIf { app.runtimeInstaller.isMonoInstalled() }?.absolutePath
+                val javaPath = if (config.flavor.requiresJvm) JvmLocator.locate(app) else null
+                val spec = Engines.build(config, dir, javaPath, monoPath)
+                if (stopRequested.remove(id)) return@withContext
+                acquireWakeLock()
+                // start() reports exec failures as false; without this the service would keep a
+                // foreground notification and a wake lock with no process behind it.
+                val started = app.processHost.start(config, spec)
+                if (started && stopRequested.remove(id)) app.processHost.stop(id)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            app.console.append(id, ConsoleLine("> No se pudo arrancar: ${e.message ?: e.javaClass.simpleName}", isError = true))
         }
     }
 
     private fun stopIfIdle() {
-        if (app.processHost.runningIds().isEmpty() && !hadRunning) {
+        scope.launch(Dispatchers.Main.immediate) {
+            if (!foregroundActive || startInProgress > 0 || app.processHost.runningIds().isNotEmpty()) {
+                return@launch
+            }
+            foregroundActive = false
             releaseWakeLock()
             stopForegroundCompat()
-            stopSelf()
+            stopSelfResult(lastStartId)
         }
     }
 
@@ -115,6 +157,7 @@ class ServerService : Service() {
         } else {
             startForeground(NOTIF_ID, notification)
         }
+        foregroundActive = true
     }
 
     private fun stopForegroundCompat() {

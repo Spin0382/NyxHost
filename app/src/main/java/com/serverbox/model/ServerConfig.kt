@@ -7,7 +7,13 @@ import java.util.UUID
 enum class GameType { MINECRAFT, TERRARIA }
 
 @Serializable
-enum class ServerFlavor(val label: String) {
+enum class ServerFlavor(
+    val label: String,
+    /** False for native engines that ship their own executable (Pumpkin). */
+    val requiresJvm: Boolean = true,
+    /** False when the engine only supports its own latest Minecraft version. */
+    val selectableMcVersion: Boolean = true,
+) {
     PAPER("Paper"),
     PURPUR("Purpur"),
     FOLIA("Folia"),
@@ -15,7 +21,7 @@ enum class ServerFlavor(val label: String) {
     FABRIC("Fabric"),
     FORGE("Forge"),
     NEOFORGE("NeoForge"),
-    PUMPKIN("Pumpkin"),
+    PUMPKIN("Pumpkin", requiresJvm = false, selectableMcVersion = false),
 }
 
 @Serializable
@@ -83,8 +89,9 @@ data class ServerConfig(
             onlineMode: Boolean = false,
             terrariaWorldSize: Int = 2,
             terrariaDifficulty: Int = 0,
+            id: String = newId(),
         ): ServerConfig = ServerConfig(
-            id = newId(),
+            id = id.ifBlank { newId() },
             name = name.ifBlank { "Server" },
             type = type,
             port = port ?: if (type == GameType.MINECRAFT) MINECRAFT_PORT else TERRARIA_PORT,

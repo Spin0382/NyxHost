@@ -1,6 +1,7 @@
 package com.serverbox.engine
 
 import android.content.Context
+import android.os.Build
 import com.serverbox.runtime.Elf
 import java.io.File
 
@@ -24,9 +25,12 @@ object JvmLocator {
         // Prefix populated by RuntimeInstaller (Termux OpenJDK). usr/bin/java is a
         // symlink we create; the jvm path is the fallback for older installs.
         candidates += File(filesDir, "prefix/usr/bin/java")
-        File(filesDir, "prefix/usr/lib/jvm").listFiles()?.sortedBy { it.name }?.forEach { jdk ->
-            candidates += File(jdk, "bin/java")
-        }
+        File(filesDir, "prefix/usr/lib/jvm").listFiles()
+            ?.sortedByDescending { jdk ->
+                Regex("(?:java|jdk|openjdk)-(\\d+)").find(jdk.name)
+                    ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            }
+            ?.forEach { jdk -> candidates += File(jdk, "bin/java") }
 
         // jniLibs trick fallback: a runtime shipped inside the APK lands in nativeLibraryDir.
         val nativeDir = context.applicationInfo.nativeLibraryDir
@@ -35,8 +39,14 @@ object JvmLocator {
             candidates += File(nativeDir, "java")
         }
 
+        val nativeRoot = nativeDir.takeIf { it.isNotBlank() }?.let { File(it).absolutePath }
         return candidates.firstOrNull { candidate ->
             candidate.isFile &&
+                // APK jniLibs are shared objects, not standalone launchers; exec()ing them
+                // fails with ENOEXEC/EACCES on modern Android even though the file exists.
+                !(Build.VERSION.SDK_INT > 0 &&
+                    (candidate.name.endsWith(".so") ||
+                        (nativeRoot != null && candidate.absolutePath.startsWith("$nativeRoot/")))) &&
                 !Elf.isForeign(candidate) &&
                 (candidate.canExecute() || candidate.setExecutable(true))
         }?.absolutePath

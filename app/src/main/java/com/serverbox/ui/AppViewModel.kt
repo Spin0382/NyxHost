@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -45,9 +46,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Server ids with a download in flight. */
     val busy: StateFlow<Map<String, Boolean>> = _busy
 
-    private val _fsRevision = MutableStateFlow(0)
-    /** Bumped when files change on disk so the UI can re-read cheap flags. */
-    val fsRevision: StateFlow<Int> = _fsRevision
+    /** Java, Mono and game files share the prefix/cache; only one install may run at a time. */
+    private val installGate = Mutex()
+
+    private val fsRevisions = ConcurrentHashMap<String, MutableStateFlow<Int>>()
+
+    /** Per-server revision: installing addons on one server must not rescan another. */
+    fun fsRevision(id: String): StateFlow<Int> =
+        fsRevisions.getOrPut(id) { MutableStateFlow(0) }
 
     fun refresh() {
         servers.value = repo.list()
@@ -62,21 +68,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun delete(id: String) {
+        if (_busy.value[id] == true) {
+            report(id, "Espera a que termine la instalación antes de borrar el servidor.")
+            return
+        }
         // Deleting a world can walk tens of thousands of files; keep it off the main thread.
-        servers.value = servers.value.filterNot { it.id == id }
         viewModelScope.launch {
             if (host.isRunning(id)) {
                 host.stop(id)
-                host.awaitStopped(id)
+                host.awaitStopped(id, 15_000)
+                if (host.isRunning(id)) {
+                    report(id, "No se pudo detener el servidor; no se borraron sus archivos.")
+                    return@launch
+                }
             }
             withContext(Dispatchers.IO) { repo.delete(id) }
             console.remove(id)
             sizeCache.remove(id)
+            fsRevisions.remove(id)
             refresh()
         }
     }
 
-    /** Persists edited settings and pushes them to server.properties / serverconfig.txt. */
+    /** Persists edited settings and pushes them to server.properties / serverconfig.txt / pumpkin.toml. */
     fun updateServer(config: ServerConfig) {
         repo.save(config)
         refresh()
@@ -104,10 +118,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         _busy.value = _busy.value + (id to true)
-        _installServerId.value = id
-        _install.value = InstallState.Running("Preparando…", 0f)
         viewModelScope.launch {
+            if (!installGate.tryLock()) {
+                report(id, "Ya hay otra instalación en curso. Espera a que termine.")
+                _busy.value = _busy.value - id
+                return@launch
+            }
             try {
+                _installServerId.value = id
+                _install.value = InstallState.Running("Preparando…", 0f)
                 ensureRuntime(config)
                 _install.value = InstallState.Done
                 ServerService.start(app, id)
@@ -115,13 +134,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 report(id, "Instalación fallida: ${friendlyMessage(e)}")
                 _install.value = InstallState.Failed(friendlyMessage(e))
             } finally {
+                installGate.unlock()
                 _busy.value = _busy.value - id
             }
         }
     }
 
     private fun runtimeReady(config: ServerConfig): Boolean = when (config.type) {
-        GameType.MINECRAFT -> app.runtimeInstaller.isJavaInstalled()
+        GameType.MINECRAFT -> {
+            if (!config.flavor.requiresJvm) {
+                true
+            } else {
+                val installed = app.runtimeInstaller.installedJavaMajor()
+                app.runtimeInstaller.isJavaInstalled() &&
+                    installed != null &&
+                    installed >= app.runtimeInstaller.recommendedJavaMajor(config.mcVersion)
+            }
+        }
         GameType.TERRARIA -> app.runtimeInstaller.isMonoInstalled()
     }
 
@@ -139,7 +168,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Cached per file-system revision: walking a world directory is expensive. */
     fun dirSize(id: String): Long {
-        val revision = _fsRevision.value
+        val revision = fsRevision(id).value
         sizeCache[id]?.takeIf { it.first == revision }?.let { return it.second }
         val size = repo.dirSizeBytes(id)
         sizeCache[id] = revision to size
@@ -225,14 +254,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun writeTextFile(id: String, relativePath: String, content: String): Boolean {
         val root = repo.rootDirFor(id)
         val file = resolveInside(root, relativePath) ?: return false
-        return runCatching { file.writeText(content); true }.getOrDefault(false)
+        val ok = runCatching { file.writeText(content); true }.getOrDefault(false)
+        if (ok) touchFs(id)
+        return ok
     }
 
     fun deleteEntry(id: String, relativePath: String): Boolean {
         val root = repo.rootDirFor(id)
         val file = resolveInside(root, relativePath) ?: return false
         if (file.canonicalPath == root.canonicalPath) return false
-        return runCatching { deleteSafely(file) }.getOrDefault(false)
+        val ok = runCatching { deleteSafely(file) }.getOrDefault(false)
+        if (ok) touchFs(id)
+        return ok
     }
 
     /** Never follows directory symlinks, which could point at the runtime prefix. */
@@ -251,7 +284,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isEmpty() || clean.contains('/')) return false
         val target = File(parent, clean)
         if (target.exists()) return false
-        return runCatching { if (directory) target.mkdirs() else target.createNewFile() }.getOrDefault(false)
+        val ok = runCatching { if (directory) target.mkdirs() else target.createNewFile() }.getOrDefault(false)
+        if (ok) touchFs(id)
+        return ok
     }
 
     fun renameEntry(id: String, relativePath: String, newName: String): Boolean {
@@ -260,7 +295,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val clean = newName.trim()
         if (clean.isEmpty() || clean.contains('/')) return false
         if (file.canonicalPath == root.canonicalPath) return false
-        return runCatching { file.renameTo(File(file.parentFile, clean)) }.getOrDefault(false)
+        val ok = runCatching { file.renameTo(File(file.parentFile, clean)) }.getOrDefault(false)
+        if (ok) touchFs(id)
+        return ok
     }
 
     private fun resolveInside(root: File, relativePath: String): File? {
@@ -270,8 +307,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return if (targetPath == rootPath || targetPath.startsWith(rootPath + File.separator)) target else null
     }
 
-    private fun touchFs() {
-        _fsRevision.value += 1
+    private fun touchFs(id: String) {
+        val revision = fsRevisions.getOrPut(id) { MutableStateFlow(0) }
+        revision.value += 1
     }
 
     /**
@@ -300,7 +338,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     dest.outputStream().use { output -> input.copyTo(output) }
                 }
                 if (replacesServerJar) dest.setExecutable(true, false)
-                touchFs()
+                touchFs(id)
                 console.append(
                     id,
                     ConsoleLine("> Importado ${dest.name} (${dest.length() / 1024} KB)", isSystem = true),
@@ -339,7 +377,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (imported > 0) {
-                touchFs()
+                touchFs(id)
                 console.append(
                     id,
                     ConsoleLine("> $imported archivo(s) añadido(s) a $dirName/", isSystem = true),
@@ -356,13 +394,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return name
     }
 
-    private suspend fun downloadAddonFile(config: ServerConfig, fileName: String, url: String, sha1: String): String =
+    private suspend fun downloadAddonFile(
+        config: ServerConfig,
+        fileName: String,
+        url: String,
+        sha1: String,
+        size: Long = -1,
+    ): String =
         withContext(Dispatchers.IO) {
             val dir = File(repo.rootDirFor(config.id), addonsDir(config)).apply { mkdirs() }
             val clean = AddonFiles.sanitize(fileName)
             val target = File(dir, AddonFiles.uniqueName(dir.list()?.toSet() ?: emptySet(), clean))
-            Http.downloadTo(target, url, sha1, { _, _ -> })
-            touchFs()
+            Http.downloadTo(target, url, sha1, { _, _ -> }, expectedSize = size)
+            touchFs(config.id)
             target.name
         }
 
@@ -380,20 +424,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Downloads the configured server (flavor + version) into the server directory. */
     fun downloadServer(id: String) {
+        if (_busy.value[id] == true) return
+        val config = find(id) ?: return
+        _busy.value = _busy.value + (id to true)
         viewModelScope.launch {
-            if (_busy.value[id] == true) return@launch
-            val config = find(id) ?: return@launch
-            _busy.value = _busy.value + (id to true)
-            _installServerId.value = id
-            _install.value = InstallState.Running("Preparando…", 0f)
+            if (!installGate.tryLock()) {
+                report(id, "Ya hay otra instalación en curso. Espera a que termine.")
+                _busy.value = _busy.value - id
+                return@launch
+            }
             try {
+                _installServerId.value = id
+                _install.value = InstallState.Running("Preparando…", 0f)
                 installServer(config)
                 _install.value = InstallState.Done
-                touchFs()
+                touchFs(id)
             } catch (e: Exception) {
                 report(id, "Descarga fallida: ${friendlyMessage(e)}")
                 _install.value = InstallState.Failed(friendlyMessage(e))
             } finally {
+                installGate.unlock()
                 _busy.value = _busy.value - id
             }
         }
@@ -520,20 +570,49 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         pack: Modrinth.AddonVersion? = null,
         onDone: (ServerConfig) -> Unit,
     ) {
+        if (_busy.value[config.id] == true) return
+        _busy.value = _busy.value + (config.id to true)
         viewModelScope.launch {
-            _installServerId.value = config.id
-            _install.value = InstallState.Running("Preparando…", 0f)
+            if (!installGate.tryLock()) {
+                report(config.id, "Ya hay otra instalación en curso. Espera a que termine.")
+                _busy.value = _busy.value - config.id
+                return@launch
+            }
             try {
-                val finalConfig = if (pack != null) installPack(config, pack) else installClassic(config, addons)
+                _installServerId.value = config.id
+                _install.value = InstallState.Running("Preparando…", 0f)
+                val effective = withAvailablePort(config)
+                val finalConfig = if (pack != null) installPack(effective, pack) else installClassic(effective, addons)
                 repo.save(finalConfig)
                 refresh()
+                touchFs(config.id)
                 _install.value = InstallState.Done
                 onDone(finalConfig)
             } catch (e: Exception) {
                 report(config.id, "Instalación fallida: ${friendlyMessage(e)}")
                 _install.value = InstallState.Failed(friendlyMessage(e))
+            } finally {
+                installGate.unlock()
+                _busy.value = _busy.value - config.id
             }
         }
+    }
+
+    /** New servers share the default port; pick the next free one before writing configs. */
+    private fun withAvailablePort(config: ServerConfig): ServerConfig {
+        val default = if (config.type == GameType.MINECRAFT) {
+            ServerConfig.MINECRAFT_PORT
+        } else {
+            ServerConfig.TERRARIA_PORT
+        }
+        if (config.port != default) return config
+        val used = servers.value
+            .filter { it.id != config.id && it.type == config.type }
+            .mapTo(HashSet()) { it.port }
+        if (config.port !in used) return config
+        val free = (default..default + 200).firstOrNull { it !in used } ?: return config
+        report(config.id, "Puerto $default ocupado; se usará $free")
+        return config.copy(port = free)
     }
 
     private suspend fun installClassic(config: ServerConfig, addons: List<AddonRequest>): ServerConfig {
@@ -580,7 +659,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val best = withContext(Dispatchers.IO) {
                     Modrinth.bestVersion(key, loaders, mcVersion)
                 } ?: throw IllegalStateException("sin versión compatible con $mcVersion")
-                val name = downloadAddonFile(config, best.fileName, best.fileUrl, best.sha1)
+                val name = downloadAddonFile(config, best.fileName, best.fileUrl, best.sha1, best.size)
                 report(config.id, "Instalado $name")
                 best.requiredProjectIds.forEach { dependency ->
                     if (dependency !in visited) {
@@ -606,7 +685,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             setInstall(label, 0.15f + fraction * 0.8f)
         }
         warnings.forEach { report(config.id, it) }
-        touchFs()
+        touchFs(config.id)
         report(config.id, "Modpack instalado ✓ (${index.files.size} archivos)")
         return config.copy(flavor = index.flavor, mcVersion = index.mcVersion)
     }
@@ -617,60 +696,100 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (config.type == GameType.MINECRAFT) installMinecraft(config) else installTerraria(config)
     }
 
-    /** Installs the interpreter only when missing or built for another ABI. */
+    /** Installs the interpreter only when missing, outdated, or built for another ABI. */
     private suspend fun ensureRuntime(config: ServerConfig) {
+        // Native engines (Pumpkin) do not use Java at all.
+        if (config.type == GameType.MINECRAFT && !config.flavor.requiresJvm) return
         if (app.runtimeInstaller.needsRebuild() && app.processHost.runningIds().isNotEmpty()) {
             throw IllegalStateException("Detén los servidores antes de actualizar el runtime.")
         }
         // Java and Mono share one prefix, so rebuilding it for one drops the other.
         val hadJava = app.runtimeInstaller.isJavaInstalled()
         val hadMono = app.runtimeInstaller.isMonoInstalled()
+        var javaMajor = 0
+        var mcVersion = ""
         if (config.type == GameType.MINECRAFT) {
-            if (!hadJava) {
-                report(config.id, "Instalando el runtime de Java…")
+            mcVersion = resolvedMcVersion(config)
+            javaMajor = requiredJavaMajor(mcVersion)
+            val installed = app.runtimeInstaller.installedJavaMajor()
+            if (installed == null || installed < javaMajor) {
+                report(config.id, "Instalando Java $javaMajor…")
                 withContext(Dispatchers.IO) {
-                    app.runtimeInstaller.installJava(config.mcVersion) { name, fraction ->
+                    app.runtimeInstaller.installJava(mcVersion, javaMajor) { name, fraction ->
                         setInstall("Java: $name", fraction * 0.7f)
                     }
                 }
             }
-        } else {
-            if (!hadMono) {
-                report(config.id, "Instalando el runtime de Mono…")
-                withContext(Dispatchers.IO) {
-                    app.runtimeInstaller.installMono { name, fraction ->
-                        setInstall("Mono: $name", fraction * 0.6f)
-                    }
+        } else if (!hadMono) {
+            report(config.id, "Instalando el runtime de Mono…")
+            withContext(Dispatchers.IO) {
+                app.runtimeInstaller.installMono { name, fraction ->
+                    setInstall("Mono: $name", fraction * 0.6f)
                 }
             }
         }
-        restoreRuntime(config, java = hadJava, mono = hadMono)
+        restoreRuntime(config, java = hadJava, mono = hadMono, mcVersion = mcVersion, javaMajor = javaMajor)
+
+        // A server must not be reported as installed if the interpreter it needs is unusable:
+        // it would only fail later with an opaque exec error.
+        if (config.type == GameType.MINECRAFT && config.flavor.requiresJvm) {
+            val installed = app.runtimeInstaller.installedJavaMajor()
+            if (!app.runtimeInstaller.isJavaInstalled() || installed == null || installed < javaMajor) {
+                throw IllegalStateException("Java $javaMajor no quedó instalado correctamente")
+            }
+        }
+        if (config.type == GameType.TERRARIA && !app.runtimeInstaller.isMonoInstalled()) {
+            throw IllegalStateException("Mono no quedó instalado correctamente")
+        }
     }
 
-    /** Best effort: a failed restore must not fail the install the user asked for. */
-    private suspend fun restoreRuntime(config: ServerConfig, java: Boolean, mono: Boolean) {
+    /** Exact major from Mojang's metadata, with an offline-safe fallback. */
+    private suspend fun requiredJavaMajor(mcVersion: String): Int {
+        val fallback = app.runtimeInstaller.recommendedJavaMajor(mcVersion)
+        val installed = app.runtimeInstaller.installedJavaMajor()
+        if (installed != null && installed >= fallback) return fallback
+        return withContext(Dispatchers.IO) {
+            runCatching { McDownloaders.requiredJavaMajor(mcVersion) }.getOrNull()
+        } ?: fallback
+    }
+
+    /**
+     * Rebuilds an interpreter that the other runtime's install removed. Failures propagate:
+     * continuing would leave the server marked as installed but unable to start.
+     */
+    private suspend fun restoreRuntime(
+        config: ServerConfig,
+        java: Boolean,
+        mono: Boolean,
+        mcVersion: String,
+        javaMajor: Int,
+    ) {
         if (java && !app.runtimeInstaller.isJavaInstalled()) {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    app.runtimeInstaller.installJava(config.mcVersion) { name, fraction ->
-                        setInstall("Java: $name", 0.7f + fraction * 0.3f)
-                    }
+            report(config.id, "Restaurando Java…")
+            withContext(Dispatchers.IO) {
+                app.runtimeInstaller.installJava(mcVersion, javaMajor.takeIf { it > 0 }) { name, fraction ->
+                    setInstall("Java: $name", 0.7f + fraction * 0.3f)
                 }
-            }.onFailure { report(config.id, "Java no se pudo reinstalar: ${friendlyMessage(it)}") }
+            }
         }
         if (mono && !app.runtimeInstaller.isMonoInstalled()) {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    app.runtimeInstaller.installMono { name, fraction ->
-                        setInstall("Mono: $name", 0.7f + fraction * 0.3f)
-                    }
+            report(config.id, "Restaurando Mono…")
+            withContext(Dispatchers.IO) {
+                app.runtimeInstaller.installMono { name, fraction ->
+                    setInstall("Mono: $name", 0.7f + fraction * 0.3f)
                 }
-            }.onFailure { report(config.id, "Mono no se pudo reinstalar: ${friendlyMessage(it)}") }
+            }
         }
     }
 
     private suspend fun installMinecraft(config: ServerConfig) {
-        val javaPath = app.runtimeInstaller.javaExecutable()?.absolutePath
+        val javaPath = if (config.flavor.requiresJvm) {
+            app.runtimeInstaller.javaExecutable()?.absolutePath
+        } else {
+            null
+        }
+        val base = if (config.flavor.requiresJvm) 0.75f else 0f
+        val span = if (config.flavor.requiresJvm) 0.25f else 1f
         withContext(Dispatchers.IO) {
             McDownloaders.install(
                 flavor = config.flavor,
@@ -678,7 +797,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 dir = repo.rootDirFor(config.id),
                 javaPath = javaPath,
                 onProgress = { label, fraction ->
-                    setInstall(label.ifBlank { "Descargando ${config.flavor.label}…" }, 0.75f + 0.25f * fraction)
+                    setInstall(label.ifBlank { "Descargando ${config.flavor.label}…" }, base + span * fraction)
                 },
             )
         }

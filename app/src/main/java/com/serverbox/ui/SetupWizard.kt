@@ -101,6 +101,8 @@ fun SetupWizard(
     onDismiss: () -> Unit = {},
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
+    // Stable across retries/recreations so progress from a previous wizard cannot leak in.
+    val wizardId = rememberSaveable { ServerConfig.newId() }
     var gameIndex by rememberSaveable { mutableIntStateOf(-1) }
     var flavorName by rememberSaveable { mutableStateOf(ServerFlavor.PAPER.name) }
     var version by rememberSaveable { mutableStateOf(LATEST) }
@@ -113,7 +115,6 @@ fun SetupWizard(
     var password by rememberSaveable { mutableStateOf("") }
     var gameMode by rememberSaveable { mutableStateOf("survival") }
     var mcDifficulty by rememberSaveable { mutableStateOf("easy") }
-    var pvp by rememberSaveable { mutableStateOf(true) }
     var onlineMode by rememberSaveable { mutableStateOf(false) }
     var terrariaSize by rememberSaveable { mutableIntStateOf(2) }
     var terrariaDifficulty by rememberSaveable { mutableIntStateOf(0) }
@@ -128,33 +129,49 @@ fun SetupWizard(
     val scope = rememberCoroutineScope()
 
     val install by vm.install.collectAsStateWithLifecycle()
+    val installServerId by vm.installServerId.collectAsStateWithLifecycle()
 
     val isMinecraft = gameIndex == 0
     val flavor = ServerFlavor.valueOf(flavorName)
     // Derived so per-tick progress updates do not recompose the wizard.
-    val installing by remember { derivedStateOf { install is AppViewModel.InstallState.Running } }
+    val installing by remember(wizardId) {
+        derivedStateOf {
+            installServerId == wizardId && install is AppViewModel.InstallState.Running
+        }
+    }
 
     val hasPack = packHit != null && packVersion != null
-    // A modpack pins loader and version, so the version step disappears for it.
-    val steps = when {
-        !isMinecraft -> listOf(WizardStep.GAME, WizardStep.CONFIG, WizardStep.VERSION)
-        hasPack -> listOf(WizardStep.GAME, WizardStep.SOFTWARE, WizardStep.CONFIG)
-        else -> listOf(WizardStep.GAME, WizardStep.SOFTWARE, WizardStep.CONFIG, WizardStep.VERSION)
+    // With a pack the loader comes from the pack, not from the flavor picker.
+    val installFlavor = packVersion?.let {
+        loaderFromName(it.loaders.firstOrNull().orEmpty()) ?: ServerFlavor.FABRIC
+    } ?: flavor
+    // A modpack pins loader and version; native engines only support their latest release.
+    val steps = remember(isMinecraft, hasPack, flavor.selectableMcVersion) {
+        when {
+            !isMinecraft -> listOf(WizardStep.GAME, WizardStep.CONFIG, WizardStep.VERSION)
+            hasPack || !flavor.selectableMcVersion ->
+                listOf(WizardStep.GAME, WizardStep.SOFTWARE, WizardStep.CONFIG)
+            else -> listOf(WizardStep.GAME, WizardStep.SOFTWARE, WizardStep.CONFIG, WizardStep.VERSION)
+        }
     }
     LaunchedEffect(steps.size) {
         if (step > steps.lastIndex) step = steps.lastIndex
     }
     val current = steps.getOrElse(step) { steps.last() }
-    val presetQueue = if (flavor == ServerFlavor.FABRIC && !hasPack) {
-        OPTIMIZATION_MODS.filter { it.slug !in presetDisabled }
-    } else {
-        emptyList()
+    val presetQueue = remember(flavor, hasPack, presetDisabled) {
+        if (flavor == ServerFlavor.FABRIC && !hasPack) {
+            OPTIMIZATION_MODS.filter { it.slug !in presetDisabled }
+        } else {
+            emptyList()
+        }
     }
-    val queuedKeys = buildSet {
-        presetQueue.forEach { add(it.slug) }
-        browsed.forEach {
-            add(it.projectId)
-            add(it.slug)
+    val queuedKeys = remember(presetQueue, browsed) {
+        buildSet {
+            presetQueue.forEach { add(it.slug) }
+            browsed.forEach {
+                add(it.projectId)
+                add(it.slug)
+            }
         }
     }
 
@@ -169,11 +186,13 @@ fun SetupWizard(
     }
 
     val buildConfig: (ServerFlavor, String) -> ServerConfig = { cfgFlavor, cfgVersion ->
+        val maxPlayersLimit = if (isMinecraft) 500 else 255
         ServerConfig.create(
+            id = wizardId,
             name = name.ifBlank { "Mi servidor" },
             type = if (isMinecraft) GameType.MINECRAFT else GameType.TERRARIA,
-            memoryMb = memory.toInt(),
-            maxPlayers = players.toIntOrNull() ?: 20,
+            memoryMb = memory.toInt().coerceIn(256, 8192),
+            maxPlayers = (players.toIntOrNull() ?: 20).coerceIn(1, maxPlayersLimit),
             flavor = cfgFlavor,
             mcVersion = cfgVersion,
             terrariaBuild = terrariaBuild,
@@ -182,11 +201,32 @@ fun SetupWizard(
             password = password,
             gameMode = gameMode,
             difficulty = mcDifficulty,
-            pvp = pvp,
             onlineMode = onlineMode,
             terrariaWorldSize = terrariaSize,
             terrariaDifficulty = terrariaDifficulty,
         )
+    }
+
+    val startInstall: (Modrinth.AddonVersion?) -> Unit = { pack ->
+        if (pack != null) {
+            val packFlavor = loaderFromName(pack.loaders.firstOrNull().orEmpty())
+                ?: ServerFlavor.FABRIC
+            val packMc = pack.gameVersions.firstOrNull().orEmpty()
+            vm.runSetup(buildConfig(packFlavor, packMc), pack = pack) { finalConfig ->
+                vm.finishSetup()
+                onFinished(finalConfig)
+            }
+        } else {
+            val requests = buildList {
+                presetQueue.forEach { add(AppViewModel.AddonRequest("", it.slug, it.title)) }
+                browsed.forEach { add(it) }
+            }
+            val config = buildConfig(flavor, version.takeIf { it != LATEST } ?: "")
+            vm.runSetup(config, addons = requests) { finalConfig ->
+                vm.finishSetup()
+                onFinished(finalConfig)
+            }
+        }
     }
 
     BackHandler(enabled = step > 0 && !installing && pickerMode == null) { step-- }
@@ -235,7 +275,18 @@ fun SetupWizard(
             Spacer(Modifier.height(20.dp))
 
             when (current) {
-                WizardStep.GAME -> GameStep(selected = gameIndex, onSelect = { gameIndex = it })
+                WizardStep.GAME -> GameStep(
+                    selected = gameIndex,
+                    onSelect = {
+                        gameIndex = it
+                        if (it != 0) {
+                            packHit = null
+                            packVersion = null
+                            browsed = emptyList()
+                            presetDisabled = emptySet()
+                        }
+                    },
+                )
                 WizardStep.SOFTWARE -> SoftwareStep(
                     flavor = flavor,
                     onFlavor = {
@@ -262,10 +313,11 @@ fun SetupWizard(
                 )
                 WizardStep.CONFIG -> ConfigStep(
                     isMinecraft = isMinecraft,
+                    showJvmMemory = isMinecraft && installFlavor.requiresJvm,
                     name = name,
                     onName = { name = it },
                     players = players,
-                    onPlayers = { players = it },
+                    onPlayers = { players = it.filter(Char::isDigit).take(3) },
                     memory = memory,
                     onMemory = { memory = it },
                     motd = motd,
@@ -278,30 +330,18 @@ fun SetupWizard(
                     onGameMode = { gameMode = it },
                     mcDifficulty = mcDifficulty,
                     onMcDifficulty = { mcDifficulty = it },
-                    pvp = pvp,
-                    onPvp = { pvp = it },
-                    onlineMode = onlineMode,
-                    onOnlineMode = { onlineMode = it },
+                    allowNonPremium = !onlineMode,
+                    onAllowNonPremium = { onlineMode = !it },
                     terrariaSize = terrariaSize,
                     onTerrariaSize = { terrariaSize = it },
                     terrariaDifficulty = terrariaDifficulty,
                     onTerrariaDifficulty = { terrariaDifficulty = it },
-                    footer = if (hasPack) {
+                    footer = if (isMinecraft && (hasPack || !flavor.selectableMcVersion)) {
                         {
-                            val pack = packVersion
                             InstallFooter(
                                 vm = vm,
-                                onInstall = {
-                                    if (pack != null) {
-                                        val packFlavor = loaderFromName(pack.loaders.firstOrNull().orEmpty())
-                                            ?: ServerFlavor.FABRIC
-                                        val packMc = pack.gameVersions.firstOrNull().orEmpty()
-                                        vm.runSetup(buildConfig(packFlavor, packMc), pack = pack) { finalConfig ->
-                                            vm.finishSetup()
-                                            onFinished(finalConfig)
-                                        }
-                                    }
-                                },
+                                wizardId = wizardId,
+                                onInstall = { startInstall(packVersion) },
                             )
                         }
                     } else {
@@ -310,23 +350,14 @@ fun SetupWizard(
                 )
                 WizardStep.VERSION -> VersionStep(
                     vm = vm,
+                    wizardId = wizardId,
                     isMinecraft = isMinecraft,
                     flavor = flavor,
                     version = version,
                     onVersion = { version = it },
                     terrariaBuild = terrariaBuild,
                     onTerrariaBuild = { terrariaBuild = it },
-                    onInstall = {
-                        val requests = buildList {
-                            presetQueue.forEach { add(AppViewModel.AddonRequest("", it.slug, it.title)) }
-                            browsed.forEach { add(it) }
-                        }
-                        val config = buildConfig(flavor, version.takeIf { it != LATEST } ?: "")
-                        vm.runSetup(config, addons = requests) { finalConfig ->
-                            vm.finishSetup()
-                            onFinished(finalConfig)
-                        }
-                    },
+                    onInstall = { startInstall(null) },
                 )
             }
             Spacer(Modifier.height(24.dp))
@@ -564,6 +595,7 @@ private fun RadioDot(selected: Boolean) {
 @Composable
 private fun ConfigStep(
     isMinecraft: Boolean,
+    showJvmMemory: Boolean,
     name: String,
     onName: (String) -> Unit,
     players: String,
@@ -580,10 +612,8 @@ private fun ConfigStep(
     onGameMode: (String) -> Unit,
     mcDifficulty: String,
     onMcDifficulty: (String) -> Unit,
-    pvp: Boolean,
-    onPvp: (Boolean) -> Unit,
-    onlineMode: Boolean,
-    onOnlineMode: (Boolean) -> Unit,
+    allowNonPremium: Boolean,
+    onAllowNonPremium: (Boolean) -> Unit,
     terrariaSize: Int,
     onTerrariaSize: (Int) -> Unit,
     terrariaDifficulty: Int,
@@ -666,38 +696,46 @@ private fun ConfigStep(
         }
 
         Spacer(Modifier.height(6.dp))
-        ToggleRow("PvP entre jugadores", pvp, onPvp)
-        ToggleRow("Modo online (cuentas premium)", onlineMode, onOnlineMode)
+        ToggleRow("Permitir cuentas no premium", allowNonPremium, onAllowNonPremium)
 
-        Spacer(Modifier.height(14.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FieldLabel("Memoria JVM")
-            Text(
-                "${(memory / 1024f).let { "%.1f".format(it) }} GB",
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium,
+        if (showJvmMemory) {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FieldLabel("Memoria JVM")
+                Text(
+                    "${(memory / 1024f).let { "%.1f".format(it) }} GB",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Slider(
+                value = memory,
+                onValueChange = onMemory,
+                valueRange = 256f..4096f,
+                steps = 14,
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = Color(0xFF232623),
+                ),
             )
-        }
-        Slider(
-            value = memory,
-            onValueChange = onMemory,
-            valueRange = 256f..4096f,
-            steps = 14,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = Color(0xFF232623),
-            ),
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PillChip(text = "Bajo · 0.5 GB", selected = memory == 512f, onClick = { onMemory(512f) })
-            PillChip(text = "Recomendado · 1 GB", selected = memory == 1024f, onClick = { onMemory(1024f) })
-            PillChip(text = "Alto · 2 GB", selected = memory == 2048f, onClick = { onMemory(2048f) })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillChip(text = "Bajo · 0.5 GB", selected = memory == 512f, onClick = { onMemory(512f) })
+                PillChip(text = "Recomendado · 1 GB", selected = memory == 1024f, onClick = { onMemory(1024f) })
+                PillChip(text = "Alto · 2 GB", selected = memory == 2048f, onClick = { onMemory(2048f) })
+            }
+        } else {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Pumpkin es nativo: usa la última versión de Minecraft y no necesita Java ni memoria JVM.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     } else {
         Spacer(Modifier.height(14.dp))
@@ -778,6 +816,7 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
 @Composable
 private fun VersionStep(
     vm: AppViewModel,
+    wizardId: String,
     isMinecraft: Boolean,
     flavor: ServerFlavor,
     version: String,
@@ -869,19 +908,21 @@ private fun VersionStep(
 
     Spacer(Modifier.height(24.dp))
 
-    InstallFooter(vm = vm, onInstall = onInstall)
+    InstallFooter(vm = vm, wizardId = wizardId, onInstall = onInstall)
 }
 
 /** Leaf collector: only the footer recomposes on install progress ticks. */
 @Composable
-private fun InstallFooter(vm: AppViewModel, onInstall: () -> Unit) {
+private fun InstallFooter(vm: AppViewModel, wizardId: String, onInstall: () -> Unit) {
     val install by vm.install.collectAsStateWithLifecycle()
-    when (install) {
+    val installServerId by vm.installServerId.collectAsStateWithLifecycle()
+    val scoped = if (installServerId == wizardId) install else AppViewModel.InstallState.Idle
+    when (scoped) {
         AppViewModel.InstallState.Idle ->
             InstallButton(onClick = onInstall, label = "INSTALAR  →")
         else ->
             InstallProgressCard(
-                state = install,
+                state = scoped,
                 title = "Instalando tu servidor",
                 container = false,
                 onRetry = onInstall,

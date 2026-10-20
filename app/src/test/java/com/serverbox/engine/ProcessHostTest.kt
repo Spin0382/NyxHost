@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -74,6 +75,35 @@ class ProcessHostTest {
             val host = ProcessHost(store, scope)
             host.sendCommand("nope", "hola")
             assertEquals(emptyList<String>(), store.snapshot("nope").map { it.text })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `stop kills children left behind by the launch shell`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val store = ConsoleStore()
+            val host = ProcessHost(store, scope, tmp.newFolder("run"))
+            // The shell stays alive waiting for sleep, just like a run.sh wrapper.
+            assertTrue(host.start(config("tree"), command("sleep 30 & echo \$!; wait")))
+
+            var child: Long? = null
+            withTimeout(10_000) {
+                while (child == null) {
+                    child = store.snapshot("tree")
+                        .mapNotNull { it.text.trim().toLongOrNull() }
+                        .firstOrNull()
+                    if (child == null) delay(20)
+                }
+            }
+            assertTrue(ProcessTree.exists(child!!.toInt()))
+
+            host.stop("tree")
+            withTimeout(12_000) { host.awaitStopped("tree", 12_000) }
+
+            assertFalse(ProcessTree.exists(child!!.toInt()))
         } finally {
             scope.cancel()
         }

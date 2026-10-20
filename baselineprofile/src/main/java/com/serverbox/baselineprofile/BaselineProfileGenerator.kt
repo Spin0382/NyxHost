@@ -26,7 +26,7 @@ class BaselineProfileGenerator {
         device.waitForIdle()
 
         // Ruta de primer uso: abrir el diálogo de crear servidor y volver.
-        device.findObject(By.text("serverbox"))?.let {
+        device.findObject(By.text("NyxHost"))?.let {
             device.wait(Until.hasObject(By.text("Túnel")), 5_000)
         }
         device.waitForIdle()

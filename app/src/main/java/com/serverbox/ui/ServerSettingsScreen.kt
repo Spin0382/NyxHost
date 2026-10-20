@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.serverbox.download.Modrinth
 import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
+import com.serverbox.model.ServerFlavor
 
 private val SettingsCardShape = RoundedCornerShape(20.dp)
 private val SettingsPill = RoundedCornerShape(50)
@@ -83,8 +84,8 @@ private val MC_DIFFICULTY_LABELS = linkedMapOf(
 )
 
 /**
- * In-app editor for the values that end up in server.properties / serverconfig.txt,
- * so the user no longer needs the file manager to tweak a server.
+ * In-app editor for the values that end up in server.properties / serverconfig.txt /
+ * pumpkin.toml, so the user no longer needs the file manager to tweak a server.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -110,6 +111,7 @@ fun ServerSettingsScreen(
 
     val isMinecraft = config.type == GameType.MINECRAFT
     val isRunning = running[id] == true
+    val requiresJvm = isMinecraft && config.flavor.requiresJvm
     val terrariaLabel = if (isMinecraft) {
         ""
     } else {
@@ -242,10 +244,10 @@ fun ServerSettingsScreen(
                             onCheckedChange = { pvp = it },
                         )
                         SettingsSwitch(
-                            title = "Modo online",
-                            subtitle = "Verificar las cuentas con Mojang",
-                            checked = onlineMode,
-                            onCheckedChange = { onlineMode = it },
+                            title = "Permitir cuentas no premium",
+                            subtitle = "Aceptar jugadores sin cuenta de Mojang",
+                            checked = !onlineMode,
+                            onCheckedChange = { onlineMode = !it },
                         )
                     } else {
                         SettingsField(
@@ -318,7 +320,7 @@ fun ServerSettingsScreen(
                         supporting = if (playersError) "Usa un valor entre 1 y $maxPlayersLimit." else null,
                         isError = playersError,
                     )
-                    if (isMinecraft) {
+                    if (requiresJvm) {
                         MemorySection(memory = memory)
                     }
                 }
@@ -328,7 +330,12 @@ fun ServerSettingsScreen(
                 SettingsCard {
                     SettingsActionRow(
                         title = "Archivos del servidor",
-                        subtitle = if (isMinecraft) "Editar server.properties y más" else "Editar serverconfig.txt y más",
+                        subtitle = when {
+                            config.flavor == ServerFlavor.PUMPKIN ->
+                                "Editar pumpkin.toml y más"
+                            isMinecraft -> "Editar server.properties y más"
+                            else -> "Editar serverconfig.txt y más"
+                        },
                         onClick = { onOpenFiles(id) },
                     )
                     if (isMinecraft && Modrinth.supportsAddons(config.flavor)) {
@@ -342,10 +349,13 @@ fun ServerSettingsScreen(
 
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    if (isMinecraft) {
-                        "Los cambios se guardan en server.properties y se aplican al reiniciar el servidor."
-                    } else {
-                        "Los cambios se guardan en serverconfig.txt y se aplican al reiniciar el servidor."
+                    when {
+                        config.flavor == ServerFlavor.PUMPKIN ->
+                            "Los cambios se guardan en pumpkin.toml y se aplican al reiniciar el servidor."
+                        isMinecraft ->
+                            "Los cambios se guardan en server.properties y se aplican al reiniciar el servidor."
+                        else ->
+                            "Los cambios se guardan en serverconfig.txt y se aplican al reiniciar el servidor."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -455,7 +465,11 @@ private fun SettingsHeader(
                 SettingsStat("VERSIÓN", versionLabel, Modifier.weight(1f))
                 SettingsStat(
                     "MEMORIA",
-                    if (config.type == GameType.MINECRAFT) "${memoryMb()} MB" else "—",
+                    if (config.type == GameType.MINECRAFT && config.flavor.requiresJvm) {
+                        "${memoryMb()} MB"
+                    } else {
+                        "—"
+                    },
                     Modifier.weight(1f),
                 )
                 SettingsStat("MÁX. JUGADORES", maxPlayers.toString(), Modifier.weight(1f))

@@ -41,6 +41,7 @@ class PackageIndexTest {
         Depends: libc, libstdc++
         Filename: pool/main/m/mono/mono_6.12_aarch64.deb
         Size: 2005468
+        SHA256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     """.trimIndent()
 
     @Test
@@ -95,6 +96,28 @@ class PackageIndexTest {
     }
 
     @Test
+    fun `resolve installs only the first available alternative`() {
+        val index = PackageIndex.parse(
+            """
+            Package: app
+            Version: 1
+            Depends: backend-a | backend-b
+            Filename: pool/app.deb
+
+            Package: backend-a
+            Version: 1
+            Filename: pool/a.deb
+
+            Package: backend-b
+            Version: 1
+            Filename: pool/b.deb
+            """.trimIndent(),
+        )
+        val closure = index.resolve(listOf("app")).map { it.name }.toSet()
+        assertEquals(setOf("app", "backend-a"), closure)
+    }
+
+    @Test
     fun `firstAvailable picks first existing candidate`() {
         val index = PackageIndex.parse(fixture)
         val picked = index.firstAvailable(listOf("openjdk-99-headless", "mono"))
@@ -103,9 +126,13 @@ class PackageIndexTest {
     }
 
     @Test
-    fun `parses the size used to reject truncated debs`() {
+    fun `parses the size and sha256 used to reject corrupted debs`() {
         val index = PackageIndex.parse(fixture)
         assertEquals(2005468L, index.get("mono")?.size)
+        assertEquals(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            index.get("mono")?.sha256,
+        )
         assertEquals(0L, index.get("libc")?.size)
     }
 }
@@ -213,6 +240,63 @@ class ElfTest {
         bytes[18] = (machine and 0xFF).toByte()
         bytes[19] = ((machine shr 8) and 0xFF).toByte()
         return bytes
+    }
+}
+
+class JavaRuntimeSelectionTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun installer() = RuntimeInstaller(File(tmp.root, "prefix"), File(tmp.root, "cache"))
+
+    @Test
+    fun `candidates follow Mojang java requirements`() {
+        val installer = installer()
+        assertEquals(listOf("openjdk-25"), installer.javaCandidates("26.3"))
+        assertEquals(listOf("openjdk-25"), installer.javaCandidates("1.21.1", 25))
+        assertEquals(listOf("openjdk-21", "openjdk-25"), installer.javaCandidates("1.21.11"))
+        assertEquals(listOf("openjdk-21", "openjdk-25"), installer.javaCandidates("1.20.5"))
+        assertEquals(listOf("openjdk-17", "openjdk-21", "openjdk-25"), installer.javaCandidates("1.20.4"))
+    }
+
+    @Test
+    fun `offline fallback maps calendar and classic versions`() {
+        val installer = installer()
+        assertEquals(25, installer.recommendedJavaMajor(""))
+        assertEquals(25, installer.recommendedJavaMajor("26.3"))
+        assertEquals(21, installer.recommendedJavaMajor("1.21.11"))
+        assertEquals(21, installer.recommendedJavaMajor("1.20.5"))
+        assertEquals(17, installer.recommendedJavaMajor("1.20.4"))
+    }
+
+    @Test
+    fun `installed major follows the usr bin symlink`() {
+        val prefix = File(tmp.root, "prefix")
+        val jdk = File(prefix, "usr/lib/jvm/java-25-openjdk/bin/java").apply {
+            parentFile.mkdirs()
+            writeText("stub")
+        }
+        File(prefix, "usr/bin").mkdirs()
+        Files.createSymbolicLink(
+            File(prefix, "usr/bin/java").toPath(),
+            File("../lib/jvm/${jdk.parentFile.parentFile.name}/bin/java").toPath(),
+        )
+
+        assertEquals(25, installer().installedJavaMajor())
+    }
+
+    @Test
+    fun `fallback picks the newest installed jdk`() {
+        val prefix = File(tmp.root, "prefix")
+        listOf("java-17-openjdk", "java-25-openjdk").forEach { name ->
+            File(prefix, "usr/lib/jvm/$name/bin/java").apply {
+                parentFile.mkdirs()
+                writeText("stub")
+            }
+        }
+
+        assertEquals(25, installer().installedJavaMajor())
     }
 }
 

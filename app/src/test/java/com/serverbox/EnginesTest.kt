@@ -148,7 +148,7 @@ class EnginesTest {
     }
 
     @Test
-    fun `pumpkin launches its binary with port and no jvm`() {
+    fun `pumpkin launches its binary without jvm or unsupported flags`() {
         val pumpkin = File(tmp.root, "pumpkin").apply { writeText("stub") }
         assertTrue(pumpkin.setExecutable(true))
         val config = ServerConfig.create(name = "P", type = GameType.MINECRAFT, port = 25590)
@@ -156,7 +156,81 @@ class EnginesTest {
 
         val spec = Engines.build(config, tmp.root, javaPath = null)
 
-        assertEquals(listOf(pumpkin.absolutePath, "--port", "25590"), spec.command)
+        assertEquals(listOf(pumpkin.absolutePath), spec.command)
+    }
+
+    @Test
+    fun `prepare writes pumpkin toml instead of eula and properties`() {
+        val config = ServerConfig.create(
+            name = "Pumpkin",
+            type = GameType.MINECRAFT,
+            port = 25599,
+            maxPlayers = 8,
+            flavor = ServerFlavor.PUMPKIN,
+            motd = "Hola mundo",
+            seed = "abc123",
+            gameMode = "creative",
+            difficulty = "hard",
+            pvp = false,
+            onlineMode = true,
+        )
+
+        Engines.prepare(config, tmp.root)
+
+        val text = File(tmp.root, Engines.PUMPKIN_CONFIG).readText()
+        assertTrue(text.contains("default_gamemode = \"Creative\""))
+        assertTrue(text.contains("default_difficulty = \"Hard\""))
+        assertTrue(text.contains("seed = \"abc123\""))
+        assertTrue(text.contains("[networking.java]"))
+        assertTrue(text.contains("address = \"0.0.0.0:25599\""))
+        assertTrue(text.contains("max_players = 8"))
+        assertTrue(text.contains("motd = \"Hola mundo\""))
+        assertTrue(text.contains("online_mode = true"))
+        assertTrue(text.contains("[pvp]"))
+        assertTrue(text.contains("enabled = false"))
+        assertTrue(!File(tmp.root, "eula.txt").exists())
+        assertTrue(!File(tmp.root, "server.properties").exists())
+    }
+
+    @Test
+    fun `applySettings updates pumpkin toml and preserves unknown keys`() {
+        File(tmp.root, Engines.PUMPKIN_CONFIG).writeText(
+            """
+            [networking.java]
+            address = "0.0.0.0:1"
+            custom = "keep-me"
+
+            [plugins]
+            enabled = true
+            """.trimIndent() + "\n",
+        )
+        val config = ServerConfig.create(
+            name = "Pumpkin",
+            type = GameType.MINECRAFT,
+            port = 25577,
+            maxPlayers = 12,
+            flavor = ServerFlavor.PUMPKIN,
+            motd = "Nuevo",
+            gameMode = "adventure",
+            difficulty = "normal",
+            pvp = true,
+            onlineMode = false,
+        )
+
+        Engines.applySettings(config, tmp.root)
+
+        val text = File(tmp.root, Engines.PUMPKIN_CONFIG).readText()
+        assertTrue(text.contains("address = \"0.0.0.0:25577\""))
+        assertTrue(text.contains("max_players = 12"))
+        assertTrue(text.contains("motd = \"Nuevo\""))
+        assertTrue(text.contains("online_mode = false"))
+        assertTrue(text.contains("seed = \"\""))
+        assertTrue(text.contains("default_gamemode = \"Adventure\""))
+        assertTrue(text.contains("default_difficulty = \"Normal\""))
+        assertTrue(text.contains("custom = \"keep-me\""))
+        assertTrue(text.contains("[plugins]"))
+        assertTrue(text.contains("enabled = true"))
+        assertEquals(1, Regex("^address\\s*=", RegexOption.MULTILINE).findAll(text).count())
     }
 
     @Test

@@ -10,6 +10,9 @@ data class DebPackage(
     val filename: String,
     val depends: List<String>,
     val size: Long = 0,
+    /** Dependency groups, each ordered by apt alternative priority. */
+    val dependencyGroups: List<List<String>> = depends.map { listOf(it) },
+    val sha256: String = "",
 )
 
 class PackageIndex(private val packages: Map<String, DebPackage>) {
@@ -28,8 +31,10 @@ class PackageIndex(private val packages: Map<String, DebPackage>) {
             if (resolved.containsKey(name)) continue
             val pkg = packages[name] ?: continue
             resolved[name] = pkg
-            pkg.depends.forEach { dep ->
-                if (!resolved.containsKey(dep)) queue.addLast(dep)
+            pkg.dependencyGroups.forEach { group ->
+                group.firstOrNull { packages.containsKey(it) }?.let { chosen ->
+                    if (!resolved.containsKey(chosen)) queue.addLast(chosen)
+                }
             }
         }
         return resolved.values.toList()
@@ -50,17 +55,21 @@ class PackageIndex(private val packages: Map<String, DebPackage>) {
             var version = ""
             var filename = ""
             var size = 0L
+            var sha256 = ""
             var depends = ArrayList<String>()
+            var groups = ArrayList<List<String>>()
 
             fun commit() {
                 if (name.isNotBlank() && filename.isNotBlank() && !map.containsKey(name)) {
-                    map[name] = DebPackage(name, version, filename, depends, size)
+                    map[name] = DebPackage(name, version, filename, depends, size, groups, sha256)
                 }
                 name = ""
                 version = ""
                 filename = ""
                 size = 0L
+                sha256 = ""
                 depends = ArrayList()
+                groups = ArrayList()
             }
 
             input.bufferedReader().useLines { lines ->
@@ -74,8 +83,12 @@ class PackageIndex(private val packages: Map<String, DebPackage>) {
                         line.startsWith("Version: ") -> version = line.removePrefix("Version: ").trim()
                         line.startsWith("Filename: ") -> filename = line.removePrefix("Filename: ").trim()
                         line.startsWith("Size: ") -> size = line.removePrefix("Size: ").trim().toLongOrNull() ?: 0L
-                        line.startsWith("Depends: ") ->
-                            depends += parseDepends(line.removePrefix("Depends: "))
+                        line.startsWith("SHA256: ") -> sha256 = line.removePrefix("SHA256: ").trim()
+                        line.startsWith("Depends: ") -> {
+                            val parsed = parseDependencyGroups(line.removePrefix("Depends: "))
+                            groups += parsed
+                            depends += parsed.flatten()
+                        }
                     }
                 }
             }
@@ -89,8 +102,11 @@ class PackageIndex(private val packages: Map<String, DebPackage>) {
          * in the index, so the first available option wins.
          */
         internal fun parseDepends(raw: String): List<String> =
+            parseDependencyGroups(raw).flatten()
+
+        internal fun parseDependencyGroups(raw: String): List<List<String>> =
             raw.split(",")
-                .flatMap { group ->
+                .map { group ->
                     group.split("|")
                         .mapNotNull { alternative ->
                             alternative.substringBefore("(")
@@ -98,5 +114,6 @@ class PackageIndex(private val packages: Map<String, DebPackage>) {
                                 .takeIf { it.isNotBlank() }
                         }
                 }
+                .filter { it.isNotEmpty() }
     }
 }
