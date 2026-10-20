@@ -19,6 +19,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * playit.gg tunnel support.
@@ -86,6 +87,16 @@ class PlayitManager(
 
     @Volatile
     private var addressBackoffMs = 15_000L
+
+    @Volatile
+    private var appVisible = true
+
+    private val probeInFlight = AtomicBoolean(false)
+
+    /** The activity reports visibility so a stable tunnel can poll slowly while hidden. */
+    fun setAppVisible(visible: Boolean) {
+        appVisible = visible
+    }
 
     fun isInstalled(): Boolean =
         agentBin.isFile && cliBin.isFile &&
@@ -362,11 +373,21 @@ class PlayitManager(
         // Bind the loop to its own daemon: stop+start must not leave a second poller.
         var stablePolls = 0
         while (daemon === process) {
-            val out = runCli("status")
+            val out = probeStatus()
             if (out.isNotBlank()) applyStatus(serverId, out)
             val state = _state.value
             stablePolls = if (state.configured && state.address != null) stablePolls + 1 else 0
-            delay(PollPolicy.intervalMs(state.configured, state.address != null, stablePolls))
+            delay(PollPolicy.intervalMs(state.configured, state.address != null, stablePolls, appVisible))
+        }
+    }
+
+    /** One CLI probe at a time: the periodic loop and on-demand refreshes share this gate. */
+    private fun probeStatus(): String {
+        if (!probeInFlight.compareAndSet(false, true)) return ""
+        return try {
+            runCli("status")
+        } finally {
+            probeInFlight.set(false)
         }
     }
 
@@ -378,7 +399,7 @@ class PlayitManager(
         val process = daemon ?: return
         val serverId = _state.value.serverId ?: return
         scope.launch {
-            val out = runCli("status")
+            val out = probeStatus()
             if (out.isNotBlank() && daemon === process) applyStatus(serverId, out)
         }
     }
@@ -388,24 +409,27 @@ class PlayitManager(
         val phase = PHASE_RE.find(clean)?.groupValues?.get(1)?.trim()
         val waiting = phase?.contains("waiting for secret", ignoreCase = true) == true
         val configured = clean.contains("Secret configured: true") && !waiting
-        ADDRESS_RE.find(clean)?.value?.takeIf { it.isTunnelAddress() }?.let { value ->
-            if (_state.value.address != value) {
-                _state.value = _state.value.copy(address = value)
-                console.append(
-                    serverId,
-                    ConsoleLine("[playit] dirección pública: $value", isSystem = true),
-                )
-            }
-        }
+        val current = _state.value
+        var next = current
+        val address = ADDRESS_RE.find(clean)?.value?.takeIf { it.isTunnelAddress() }
+        if (address != null && address != current.address) next = next.copy(address = address)
         if (phase != null && phase != lastPhase) {
             lastPhase = phase
-            _state.value = _state.value.copy(phase = phase)
+            next = next.copy(phase = phase)
             console.append(serverId, ConsoleLine("[playit] estado: $phase", isSystem = true))
         }
         if (waiting) {
-            _state.value = _state.value.copy(configured = false, address = null)
+            next = next.copy(configured = false, address = null)
         } else if (configured) {
-            _state.value = _state.value.copy(configured = true, claimUrl = null, error = null)
+            next = next.copy(configured = true, claimUrl = null, error = null)
+        }
+        // A stable tunnel produces identical snapshots every poll; do not wake the UI for them.
+        if (next != current) _state.value = next
+        if (address != null && address != current.address) {
+            console.append(
+                serverId,
+                ConsoleLine("[playit] dirección pública: $address", isSystem = true),
+            )
         }
         if (configured && _state.value.address == null && !addressFetchInFlight &&
             System.currentTimeMillis() - lastAddressFetch > addressBackoffMs

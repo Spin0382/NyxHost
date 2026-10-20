@@ -37,4 +37,24 @@ class PollPolicyTest {
         )
         assertEquals(PollPolicy.RELAXED_MS, PollPolicy.intervalMs(configured = true, hasAddress = true, 100))
     }
+
+    @Test
+    fun `background slows down but still discovers a pending claim`() {
+        assertEquals(
+            PollPolicy.NORMAL_MS,
+            PollPolicy.intervalMs(configured = false, hasAddress = false, 0, appVisible = false),
+        )
+        assertEquals(
+            PollPolicy.NORMAL_MS,
+            PollPolicy.intervalMs(configured = true, hasAddress = false, 0, appVisible = false),
+        )
+        assertEquals(
+            PollPolicy.BACKGROUND_MS,
+            PollPolicy.intervalMs(configured = true, hasAddress = true, 99, appVisible = false),
+        )
+        assertEquals(
+            PollPolicy.NORMAL_MS,
+            PollPolicy.intervalMs(configured = true, hasAddress = true, 0, appVisible = false),
+        )
+    }
 }

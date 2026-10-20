@@ -28,6 +28,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        ServerBoxApp.from(this).playit.setAppVisible(true)
+    }
+
+    override fun onStop() {
+        ServerBoxApp.from(this).playit.setAppVisible(false)
+        super.onStop()
+    }
+
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
