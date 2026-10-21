@@ -86,7 +86,12 @@ class PlayitManager(
     private var lastAddressFetch = 0L
 
     @Volatile
-    private var addressBackoffMs = 15_000L
+    private var addressBackoffMs = ADDRESS_FIRST_RETRY_MS
+
+    private fun resetAddressRetry() {
+        lastAddressFetch = 0L
+        addressBackoffMs = ADDRESS_FIRST_RETRY_MS
+    }
 
     @Volatile
     private var appVisible = true
@@ -205,7 +210,7 @@ class PlayitManager(
         lastPhase = null
         lastConsoleLine = null
         lastAddressFetch = 0L
-        addressBackoffMs = 15_000L
+        addressBackoffMs = ADDRESS_FIRST_RETRY_MS
 
         val process = try {
             ProcessBuilder(agentBin.absolutePath, "--socket-path", socketFile.absolutePath)
@@ -398,6 +403,9 @@ class PlayitManager(
     fun refreshStatus() {
         val process = daemon ?: return
         val serverId = _state.value.serverId ?: return
+        // The sheet is visible: if the tunnel has no address yet, retry now instead of
+        // waiting out an API backoff that grew while the user was linking the account.
+        if (_state.value.configured && _state.value.address == null) resetAddressRetry()
         scope.launch {
             val out = probeStatus()
             if (out.isNotBlank() && daemon === process) applyStatus(serverId, out)
@@ -410,8 +418,9 @@ class PlayitManager(
         val waiting = phase?.contains("waiting for secret", ignoreCase = true) == true
         val configured = clean.contains("Secret configured: true") && !waiting
         val current = _state.value
+        val wasConfigured = current.configured
         var next = current
-        val address = ADDRESS_RE.find(clean)?.value?.takeIf { it.isTunnelAddress() }
+        val address = PlayitStatus.address(clean)
         if (address != null && address != current.address) next = next.copy(address = address)
         if (phase != null && phase != lastPhase) {
             lastPhase = phase
@@ -431,6 +440,8 @@ class PlayitManager(
                 ConsoleLine("[playit] dirección pública: $address", isSystem = true),
             )
         }
+        // The claim just completed: start the address retries now, not after a stale backoff.
+        if (configured && !wasConfigured) resetAddressRetry()
         if (configured && _state.value.address == null && !addressFetchInFlight &&
             System.currentTimeMillis() - lastAddressFetch > addressBackoffMs
         ) {
@@ -439,7 +450,7 @@ class PlayitManager(
             scope.launch {
                 val value = try { fetchPublicAddress() } catch (_: Exception) { null }
                 if (value != null) {
-                    addressBackoffMs = 15_000L
+                    addressBackoffMs = ADDRESS_FIRST_RETRY_MS
                     if (daemon != null && _state.value.address != value) {
                         _state.value = _state.value.copy(address = value)
                         console.append(
@@ -448,7 +459,7 @@ class PlayitManager(
                         )
                     }
                 } else {
-                    addressBackoffMs = (addressBackoffMs * 2).coerceAtMost(120_000L)
+                    addressBackoffMs = (addressBackoffMs * 2).coerceAtMost(ADDRESS_MAX_RETRY_MS)
                 }
                 addressFetchInFlight = false
             }
@@ -518,12 +529,6 @@ class PlayitManager(
     }
 
     private fun stripAnsi(value: String): String = ANSI_RE.replace(value, "")
-
-    private fun String.isTunnelAddress(): Boolean {
-        val host = substringBefore(':').lowercase()
-        return host != "playit.gg" &&
-            listOf("api.", "www.", "account.", "dashboard.", "claim.").none { host.startsWith(it) }
-    }
 
     /** Reads the agent key the daemon saved after a successful claim. */
     private fun readSecret(): String? {
@@ -658,9 +663,10 @@ class PlayitManager(
         /** Termux TUR apt repository; it ships Android-native (bionic) playit builds. */
         private val TUR_MIRRORS = listOf("https://tur.kcubeterm.com/")
 
+        private const val ADDRESS_FIRST_RETRY_MS = 5_000L
+        private const val ADDRESS_MAX_RETRY_MS = 60_000L
         private val PHASE_RE = Regex("""Phase:\s*(.+)""")
         private val ANSI_RE = Regex("\u001B\\[[0-9;]*[A-Za-z]")
         private val CLAIM_RE = Regex("""https://playit\.gg/claim/[A-Za-z0-9]+""")
-        private val ADDRESS_RE = Regex("""[a-z0-9-]+\.(?:(?:auto|at)\.)?(?:playit\.gg|played\.gg)(?::\d+)?""")
     }
 }

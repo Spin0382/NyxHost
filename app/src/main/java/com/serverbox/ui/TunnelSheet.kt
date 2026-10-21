@@ -476,7 +476,7 @@ private fun RunningCard(
                 Text(
                     when {
                         address != null -> "TÚNEL ACTIVO"
-                        state.configured -> "CONECTANDO"
+                        state.configured -> "CONECTADO"
                         else -> "VINCULANDO CUENTA"
                     },
                     style = MaterialTheme.typography.labelMedium,
