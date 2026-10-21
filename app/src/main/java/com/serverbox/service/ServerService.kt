@@ -186,9 +186,11 @@ class ServerService : Service() {
         if (names.isEmpty()) return
         val subtitle = if (names.size == 1) names[0] else "${names.size} servidores activos"
         if (subtitle == lastNotifiedSubtitle) return
+        val notification = buildNotification(names)
         lastNotifiedSubtitle = subtitle
+        foregroundNotification = notification
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIF_ID, buildNotification(names))
+        manager.notify(NOTIF_ID, notification)
     }
 
     private fun buildNotification(names: List<String>): android.app.Notification {
