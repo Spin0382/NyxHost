@@ -1,0 +1,16 @@
+{
+  "kind": "fan",
+  "style": "flat",
+  "title": "Tu móvil lo hostea: un botón de iniciar alimenta a NyxHost, que instala el runtime con un toque, sostiene la consola en vivo, abre el túnel a cualquier red y aguanta en segundo plano; la consola se dibuja como ella misma con la línea Done (2.4s) que todo jugador reconoce",
+  "headline": "Tu móvil lo hostea.",
+  "subhead": "cuatro cosas pasan, casi solas",
+  "source": { "label": "Iniciar", "note": "lo único que tocas", "icon": "zap" },
+  "hub": { "label": "NyxHost", "icon": "package" },
+  "handled": [
+    { "label": "Se instala solo", "sub": "runtime y jar con un toque", "icon": "download" },
+    { "label": "Consola en vivo", "sub": "la salida y tus comandos", "icon": "terminal" },
+    { "label": "En cualquier red", "sub": "el túnel abre la dirección", "icon": "wifi" },
+    { "label": "Segundo plano", "sub": "servicio y wake lock", "icon": "shield" }
+  ],
+  "aside": "Done (2.4s)! For help, type \"help\""
+}
