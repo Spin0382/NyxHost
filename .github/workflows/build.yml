@@ -38,6 +38,19 @@ jobs:
             echo "Sin keystore en secrets: el APK saldrá firmado con la debug key"
           fi
 
+      # Diagnóstico sin valores: nombres de claves, longitudes y presencia del jks.
+      - name: Diagnóstico de firma
+        run: |
+          if [ -f keystore.properties ]; then
+            grep -oE '^[a-zA-Z]+=' keystore.properties | tr -d '='
+            awk -F= '/^storePassword=/{print "storePassword longitud:", length($2)}
+              /^keyAlias=/{print "keyAlias longitud:", length($2)}
+              /^storeFile=/{print "storeFile:", $2}' keystore.properties
+          else
+            echo "NO hay keystore.properties en la raíz"
+          fi
+          ls -la app/keystore.jks 2>/dev/null || echo "NO hay app/keystore.jks"
+
       - name: Tests and release build
         run: ./gradlew testDebugUnitTest cargoBuildCore assembleRelease
 
