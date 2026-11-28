@@ -177,6 +177,19 @@ medir: tamaño APK, arranque en frío (Macrobenchmark), RSS con servidor Paper a
 Criterio de aceptación: paridad byte-idéntica de `servers.json`, mismos mensajes de consola,
 mismos tiempos de parada, y `assembleRelease` + `testDebugUnitTest` (los que queden) en verde.
 
+**Medido el 28/11 en el Redmi 9A (Android 10, armv7, 2 GB), release firmado:**
+
+| Métrica | v0.1.0 (antes) | con fases 2/3/4/5 |
+|---|---|---|
+| APK | 2,12 MB | 9,17 MB (9,78 antes de `strip` + LTO) |
+| Arranque en frío (`am start -W`) | 776 ms | 997 ms |
+| PSS en reposo | ~57 MB | ~46-49 MB |
+
+El APK crece por `ring` (TLS), `liblzma` (xz) y el resto del árbol de `ureq`, unos
+2,3 MB por ABI; `strip` + `lto` + `codegen-units=1` ya recortaron 617 KB. El arranque
+paga el `dlopen` del core (unos 220 ms). El PSS baja ~9 MB: se fueron las clases de
+`Http`/`org.tukaani:xz` y el DEX es menor.
+
 ## 6. Riesgos
 
 1. **Paridad de descargas** (8 sabores × versiones): el mayor riesgo. Mitigar con la fase
