@@ -28,4 +28,12 @@ object Core {
 
     /** TERM to the group, 5 s grace, KILL; blocks until the process is reaped. */
     external fun nativeStop(pid: Int)
+
+    // --- índice de servidores (handles opacos por instancia) ---
+
+    external fun nativeRepoOpen(path: String): Long
+    external fun nativeRepoList(handle: Long): String
+    external fun nativeRepoStageSave(handle: Long, configJson: String)
+    external fun nativeRepoFlush(handle: Long)
+    external fun nativeRepoDelete(handle: Long, id: String)
 }

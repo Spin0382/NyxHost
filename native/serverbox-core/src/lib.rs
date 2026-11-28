@@ -8,11 +8,18 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
+use std::sync::PoisonError;
 use std::thread;
+use std::path::Path;
 use std::time::Duration;
+
+pub mod model;
+pub mod repo;
+
+use repo::Repository;
 
 use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
 use jni::{JNIEnv, JavaVM};
@@ -28,6 +35,16 @@ struct Proc {
 static PROCS: LazyLock<Mutex<HashMap<i32, Arc<Proc>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static JVM: OnceLock<JavaVM> = OnceLock::new();
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+// --- server index repositories (opaque handles for the Kotlin facade) --------
+
+static REPOS: LazyLock<Mutex<HashMap<i64, Arc<Mutex<Repository>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
+
+fn repo(handle: i64) -> Option<Arc<Mutex<Repository>>> {
+    REPOS.lock().unwrap_or_else(PoisonError::into_inner).get(&handle).cloned()
+}
 
 pub struct SpawnSpec {
     pub argv: Vec<String>,
@@ -363,6 +380,136 @@ fn catch_unwind_jni<T>(
     let result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(env))).ok()?;
     result.ok()
+}
+
+// --- repository JNI ---------------------------------------------------------
+
+fn throw(env: &mut JNIEnv, msg: &str) -> jni::errors::Result<()> {
+    env.throw_new("java/lang/RuntimeException", msg)
+}
+
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoOpen<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> i64 {
+    catch_unwind_jni(&mut env, |env| {
+        let path: String = env.get_string(&path)?.into();
+        let repository = match Repository::open(Path::new(&path)) {
+            Ok(r) => r,
+            Err(e) => {
+                throw(env, &format!("No se pudo abrir {path}: {e}"))?;
+                return Ok(0i64);
+            }
+        };
+        let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+        REPOS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(handle, Arc::new(Mutex::new(repository)));
+        Ok(handle)
+    })
+    .unwrap_or(0)
+}
+
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoList<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: i64,
+) -> JString<'local> {
+    let json = catch_unwind_jni(&mut env, |env| {
+        let Some(repository) = repo(handle) else {
+            throw(env, "Repositorio cerrado")?;
+            return Ok(String::new());
+        };
+        let list = repository.lock().unwrap_or_else(PoisonError::into_inner).list();
+        match serde_json::to_string(&list) {
+            Ok(j) => Ok(j),
+            Err(e) => {
+                throw(env, &e.to_string())?;
+                Ok(String::new())
+            }
+        }
+    })
+    .unwrap_or_default();
+    return env.new_string(&json).expect("repo list");
+}
+
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoStageSave<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: i64,
+    config_json: JString<'local>,
+) {
+    catch_unwind_jni(&mut env, |env| {
+        let config_json: String = env.get_string(&config_json)?.into();
+        let Some(repository) = repo(handle) else {
+            throw(env, "Repositorio cerrado")?;
+            return Ok(());
+        };
+        let config = match serde_json::from_str::<model::ServerConfig>(&config_json) {
+            Ok(c) => c,
+            Err(e) => {
+                throw(env, &format!("Configuración inválida: {e}"))?;
+                return Ok(());
+            }
+        };
+        if let Err(e) = repository.lock().unwrap_or_else(PoisonError::into_inner).stage_save(config) {
+            throw(env, &e)?;
+        }
+        Ok(())
+    });
+}
+
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoFlush<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: i64,
+) {
+    catch_unwind_jni(&mut env, |env| {
+        let Some(repository) = repo(handle) else {
+            throw(env, "Repositorio cerrado")?;
+            return Ok(());
+        };
+        if let Err(e) = repository.lock().unwrap_or_else(PoisonError::into_inner).flush() {
+            throw(env, &e)?;
+        }
+        Ok(())
+    });
+}
+
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoDelete<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: i64,
+    id: JString<'local>,
+) {
+    catch_unwind_jni(&mut env, |env| {
+        let id: String = env.get_string(&id)?.into();
+        let Some(repository) = repo(handle) else {
+            throw(env, "Repositorio cerrado")?;
+            return Ok(());
+        };
+        if let Err(e) = repository.lock().unwrap_or_else(PoisonError::into_inner).delete(&id) {
+            throw(env, &e)?;
+        }
+        Ok(())
+    });
 }
 
 // --- tests -------------------------------------------------------------------
