@@ -445,6 +445,13 @@ mod tests {
         stop_process(pid);
         let (_, code) = exit_rx.recv_timeout(Duration::from_secs(12)).unwrap();
         assert_ne!(code, 0, "el shell no debería haber terminado limpio");
+        // El hijo puede quedar un instante como zombie hasta que init lo cosecha.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while std::path::Path::new(&format!("/proc/{child}")).exists()
+            && Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(50));
+        }
         assert!(
             !std::path::Path::new(&format!("/proc/{child}")).exists(),
             "el hijo sobrevivió al killpg"
