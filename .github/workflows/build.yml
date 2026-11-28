@@ -1,0 +1,32 @@
+name: build
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # AGP pide este NDK exacto (ndkVersion en build.gradle.kts).
+      - name: Install NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.1.10909125" > /dev/null
+
+      - name: Rust targets for Android
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+
+      - name: Tests and release build
+        run: ./gradlew testDebugUnitTest cargoBuildCore assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NyxHost-release
+          path: app/build/outputs/apk/release/*.apk

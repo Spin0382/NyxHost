@@ -25,6 +25,8 @@ android {
 
     defaultConfig {
         applicationId = "com.serverbox"
+        // Fijado para que AGP no escoja el suyo y CI instale exactamente este.
+        ndkVersion = "26.1.10909125"
         minSdk = 26
         // Android 10+ blocks exec() of files in the app's writable data dir for apps
         // targeting API 29+. Running the bundled Termux runtimes (java/mono/pumpkin)
@@ -138,22 +140,24 @@ tasks.register("cargoBuildCore") {
     doLast {
         val toolchain = android.ndkDirectory
             .resolve("toolchains/llvm/prebuilt/linux-x86_64/bin")
+        // (abi, target de Rust, clang del NDK con el sufijo de la API, minSdk 26)
         listOf(
-            "arm64-v8a" to "aarch64-linux-android",
-            "armeabi-v7a" to "armv7a-linux-androideabi",
-            "x86_64" to "x86_64-linux-android",
-        ).forEach { (abi, triple) ->
+            "arm64-v8a" to Triple("aarch64-linux-android", "aarch64-linux-android26-clang"),
+            "armeabi-v7a" to Triple("armv7-linux-androideabi", "armv7a-linux-androideabi26-clang"),
+            "x86_64" to Triple("x86_64-linux-android", "x86_64-linux-android26-clang"),
+        ).forEach { (abi, targets) ->
+            val (rustTarget, clang) = targets
             exec {
                 workingDir = coreDir
-                commandLine("cargo", "build", "--release", "--target", triple)
+                commandLine("cargo", "build", "--release", "--target", rustTarget)
                 environment(
-                    "CARGO_TARGET_${triple.uppercase().replace('-', '_')}_LINKER",
-                    toolchain.resolve("$triple-clang"),
+                    "CARGO_TARGET_${rustTarget.uppercase().replace('-', '_')}_LINKER",
+                    toolchain.resolve(clang),
                 )
                 environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
             }
             copy {
-                from(coreDir.resolve("target/$triple/release/libserverbox_core.so"))
+                from(coreDir.resolve("target/$rustTarget/release/libserverbox_core.so"))
                 into(file("src/main/jniLibs/$abi"))
             }
         }
