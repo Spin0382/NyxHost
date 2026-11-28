@@ -52,9 +52,14 @@ jobs:
           ls -la app/keystore.jks 2>/dev/null || echo "NO hay app/keystore.jks"
 
       - name: Tests and release build
-        run: ./gradlew testDebugUnitTest cargoBuildCore assembleRelease
+        run: ./gradlew testDebugUnitTest cargoBuildCore assembleRelease assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
           name: NyxHost-release
           path: app/build/outputs/apk/release/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NyxHost-debug
+          path: app/build/outputs/apk/debug/*.apk
