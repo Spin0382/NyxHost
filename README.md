@@ -7,7 +7,7 @@ An open-source Minecraft Java and Terraria server manager that runs entirely on 
 ## Features
 
 - Minecraft Java: Paper, Purpur, Folia, Vanilla, Fabric, Forge, NeoForge, Pumpkin
-- Terraria (official terraria.org builds)
+- Terraria
 - One-tap setup of runtime and server jar
 - Live console with command input
 - Modrinth browser for mods, plugins and modpacks
