@@ -403,7 +403,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val dir = File(repo.rootDirFor(config.id), addonsDir(config)).apply { mkdirs() }
             val clean = AddonFiles.sanitize(fileName)
             val target = File(dir, AddonFiles.uniqueName(dir.list()?.toSet() ?: emptySet(), clean))
-            Http.downloadTo(target, url, sha1, { _, _ -> }, expectedSize = size)
+            // Modrinth only publishes sha1/sha512; the default here was SHA-256, which
+            // could never match a 40-hex sha1 and made every addon install fail.
+            Http.downloadTo(target, url, sha1, { _, _ -> }, hashAlgorithm = "SHA-1", expectedSize = size)
             touchFs(config.id)
             target.name
         }
