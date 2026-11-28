@@ -103,7 +103,12 @@ class ProcessHostTest {
             host.stop("tree")
             withTimeout(12_000) { host.awaitStopped("tree", 12_000) }
 
-            assertFalse(ProcessTree.exists(child!!.toInt()))
+            // El hijo puede quedar un instante como zombie hasta que init lo cosecha.
+            val deadline = System.currentTimeMillis() + 5_000
+            while (ProcessTree.exists(child!!.toInt()) && System.currentTimeMillis() < deadline) {
+                delay(50)
+            }
+            assertFalse(ProcessTree.exists(child.toInt()))
         } finally {
             scope.cancel()
         }
