@@ -2,7 +2,6 @@
 
 An open-source Minecraft Java and Terraria server manager that runs entirely on your phone. No telemetry, no ads.
 
-<p align="center"><img src="docs/img/pantalla-principal.jpg" alt="NyxHost home screen with a Terraria server and the playit tunnel panel" width="300"></p>
 
 ## Features
 
