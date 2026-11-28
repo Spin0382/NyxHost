@@ -10,3 +10,13 @@ Lo hecho y lo que falta.
    selector de versión.
 5. ✅ Túnel/remotización para jugar fuera de la red local (playit.gg).
 6. **Backend en Rust** (propuesta analizada): ver [rust-migration-plan.md](rust-migration-plan.md).
+
+## Bugs conocidos
+
+- **Estado stale tras un crash**: si el servidor muere solo (falta de RAM), la tarjeta
+  sigue en «Detener» y solo se descubre al mandar un comando («el servidor ya no
+  escucha»). `ProcessHost` sí anuncia el exit; falta que la UI vuelva a «Iniciar»
+  cuando el proceso termina por su cuenta.
+- **El teclado tapa la consola**: al tocar «Comando» el campo sube y deja la consola
+  casi invisible. La consola debería ser lo que se ve al escribir, con una animación
+  corta de expansión en vez de ceder el espacio al teclado.

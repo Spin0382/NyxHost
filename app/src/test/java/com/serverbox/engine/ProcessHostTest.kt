@@ -3,6 +3,7 @@ package com.serverbox.engine
 import com.serverbox.data.ConsoleStore
 import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,6 +19,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class ProcessHostTest {
+
+    /** Un zombi cuenta como vivo hasta que se recolecta. */
+    private fun pidExists(pid: Int): Boolean = File("/proc/$pid").isDirectory
+
 
     @get:Rule
     val tmp = TemporaryFolder()
@@ -98,17 +103,17 @@ class ProcessHostTest {
                     if (child == null) delay(20)
                 }
             }
-            assertTrue(ProcessTree.exists(child!!.toInt()))
+            assertTrue(pidExists(child!!.toInt()))
 
             host.stop("tree")
             withTimeout(12_000) { host.awaitStopped("tree", 12_000) }
 
             // El hijo puede quedar un instante como zombie hasta que init lo cosecha.
             val deadline = System.currentTimeMillis() + 5_000
-            while (ProcessTree.exists(child!!.toInt()) && System.currentTimeMillis() < deadline) {
+            while (pidExists(child!!.toInt()) && System.currentTimeMillis() < deadline) {
                 delay(50)
             }
-            assertFalse(ProcessTree.exists(child.toInt()))
+            assertFalse(pidExists(child.toInt()))
         } finally {
             scope.cancel()
         }

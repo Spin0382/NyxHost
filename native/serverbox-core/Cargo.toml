@@ -19,3 +19,9 @@ md-5 = "0.10"
 tar = "0.4"
 xz2 = { version = "0.1", features = ["static"] }
 flate2 = "1"
+
+[profile.release]
+# El JNI atrapa panic con catch_unwind, asi que panic=abort queda fuera.
+strip = true
+lto = true
+codegen-units = 1

@@ -8,8 +8,6 @@ import java.util.concurrent.ConcurrentHashMap
  *  The byte-moving half lives in Rust (`native/serverbox-core/src/http.rs`). */
 internal object Http {
 
-    const val UA = "NyxHost/0.1"
-
     private val destLocks = ConcurrentHashMap<String, Any>()
 
     fun get(url: String): String = Core.nativeHttpGet(url)
