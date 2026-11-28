@@ -6,15 +6,15 @@ An open-source Minecraft Java and Terraria server manager that runs entirely on 
 
 ## Features
 
-- 8 Minecraft server flavors: Paper, Purpur, Folia, Vanilla, Fabric, Forge, NeoForge and Pumpkin (native, no JVM needed)
-- Terraria servers from the official terraria.org builds, running over Mono
-- One-tap setup: OpenJDK and Mono are pulled from the Termux apt repo and the server jar from its official source, no Termux app required
-- Live console with command input, 2,000 lines and 1.5M characters kept per server
-- Mods, plugins and modpacks from Modrinth, or manual .jar/.zip import through SAF
-- Per-server file manager: create, rename, upload, download
-- Live settings: MOTD, seed, difficulty, gamemode, player slots, port, memory, online-mode
-- playit.gg tunnel built in, so friends can join from outside your LAN without port forwarding
-- Foreground service with notification and wake lock keeps servers alive in the background
+- Minecraft Java: Paper, Purpur, Folia, Vanilla, Fabric, Forge, NeoForge, Pumpkin
+- Terraria (official terraria.org builds)
+- One-tap setup of runtime and server jar
+- Live console with command input
+- Modrinth browser for mods, plugins and modpacks
+- Per-server file manager
+- Live server settings (MOTD, seed, difficulty, gamemode, port, memory)
+- playit.gg tunnel
+- Background service with wake lock
 
 ## Install
 
