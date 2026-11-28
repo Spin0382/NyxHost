@@ -389,6 +389,13 @@ fn throw(env: &mut JNIEnv, msg: &str) -> jni::errors::Result<()> {
     env.throw_new("java/lang/RuntimeException", msg)
 }
 
+/// A panic (or a JNI failure) surfaced as a catchable exception when none is pending.
+fn fail_without_jni(env: &mut JNIEnv) {
+    if !env.exception_check().unwrap_or(true) {
+        let _ = throw(env, "Fallo interno en el núcleo nativo");
+    }
+}
+
 /// # Safety
 /// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
@@ -522,19 +529,27 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpGet<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     url: JString<'local>,
-) -> JString<'local> {
-    let body = catch_unwind_jni(&mut env, |env| {
+) -> jni::sys::jstring {
+    let outcome = catch_unwind_jni(&mut env, |env| {
         let url: String = env.get_string(&url)?.into();
-        match http::get_text(&url) {
-            Ok(body) => Ok(body),
-            Err(err) => {
-                throw(env, &err)?;
-                Ok(String::new())
-            }
+        Ok(http::get_text(&url))
+    });
+    match outcome {
+        Some(Ok(body)) => match env.new_string(body) {
+            Ok(string) => string.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        // Throwing first and then calling JNI with a pending exception aborts the VM
+        // (CheckJNI), so every failure path returns null instead.
+        Some(Err(message)) => {
+            let _ = throw(&mut env, &message);
+            std::ptr::null_mut()
         }
-    })
-    .unwrap_or_default();
-    env.new_string(body).expect("http body")
+        None => {
+            fail_without_jni(&mut env);
+            std::ptr::null_mut()
+        }
+    }
 }
 
 /// # Safety
@@ -545,20 +560,23 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpGetBytes<'local>
     _class: JClass<'local>,
     url: JString<'local>,
 ) -> jni::sys::jbyteArray {
-    let bytes = catch_unwind_jni(&mut env, |env| {
+    let outcome = catch_unwind_jni(&mut env, |env| {
         let url: String = env.get_string(&url)?.into();
-        match http::get_bytes(&url) {
-            Ok(bytes) => Ok(bytes),
-            Err(err) => {
-                throw(env, &err)?;
-                Ok(Vec::new())
-            }
+        Ok(http::get_bytes(&url))
+    });
+    match outcome {
+        Some(Ok(bytes)) => match env.byte_array_from_slice(&bytes) {
+            Ok(array) => array.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Some(Err(message)) => {
+            let _ = throw(&mut env, &message);
+            std::ptr::null_mut()
         }
-    })
-    .unwrap_or_default();
-    match env.byte_array_from_slice(&bytes) {
-        Ok(array) => array.into_raw(),
-        Err(_) => std::ptr::null_mut(),
+        None => {
+            fail_without_jni(&mut env);
+            std::ptr::null_mut()
+        }
     }
 }
 
