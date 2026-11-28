@@ -6,3 +6,7 @@
 -keepclasseswithmembers class com.serverbox.model.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# JNI con el core Rust: el enlace es por nombre, R8 no puede renombrar
+-keep class com.serverbox.engine.Core { *; }
+-keep class com.serverbox.engine.Core$Listener { *; }

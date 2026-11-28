@@ -1,0 +1,31 @@
+package com.serverbox.engine
+
+/**
+ * JNI boundary with libserverbox_core (Rust). The child is spawned as a process-group
+ * leader, so one killpg stops the whole tree: no shell wrapper, no pidfiles, no /proc.
+ */
+object Core {
+    /** Called from Rust threads; must never block the caller's thread. */
+    interface Listener {
+        fun onLines(isError: Boolean, lines: Array<String>)
+        fun onExit(pid: Int, code: Int)
+    }
+
+    init {
+        System.loadLibrary("serverbox_core")
+    }
+
+    /** Returns the child pid, or throws with the exec failure in the message. */
+    external fun nativeStart(
+        argv: Array<String>,
+        workDir: String,
+        envKeys: Array<String>,
+        envValues: Array<String>,
+        listener: Listener,
+    ): Int
+
+    external fun nativeWriteStdin(pid: Int, line: String): Boolean
+
+    /** TERM to the group, 5 s grace, KILL; blocks until the process is reaped. */
+    external fun nativeStop(pid: Int)
+}

@@ -19,3 +19,4 @@ keystore.properties
 *.apk
 .hero-*.png
 backups/
+native/target/

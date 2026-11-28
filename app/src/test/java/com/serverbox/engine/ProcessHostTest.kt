@@ -85,7 +85,7 @@ class ProcessHostTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             val store = ConsoleStore()
-            val host = ProcessHost(store, scope, tmp.newFolder("run"))
+            val host = ProcessHost(store, scope)
             // The shell stays alive waiting for sleep, just like a run.sh wrapper.
             assertTrue(host.start(config("tree"), command("sleep 30 & echo \$!; wait")))
 

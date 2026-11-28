@@ -106,6 +106,60 @@ android {
     }
 }
 
+// --- core Rust (libserverbox_core) ------------------------------------------
+
+// El crate vive fuera del módulo y se compila con cargo. Para los tests JVM se
+// necesita la .so del host en java.library.path; para el APK, la de cada ABI en
+// jniLibs (requiere el NDK y los targets de rustup instalados).
+val coreDir = rootDir.resolve("native/serverbox-core")
+val coreTestLib = layout.buildDirectory.dir("core-test-lib")
+
+tasks.register("buildCoreHostLib") {
+    inputs.dir(coreDir.resolve("src"))
+    inputs.file(coreDir.resolve("Cargo.toml"))
+    outputs.file(coreTestLib.map { it.file("libserverbox_core.so") })
+    doLast {
+        exec { workingDir = coreDir; commandLine("cargo", "build", "--release") }
+        copy {
+            from(coreDir.resolve("target/release/libserverbox_core.so"))
+            into(coreTestLib)
+        }
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn("buildCoreHostLib")
+    systemProperty("java.library.path", coreTestLib.get().asFile.absolutePath)
+}
+
+// Binarios por ABI para el APK. Sin NDK la tarea falla al invocarse; assemble no
+// depende de ella todavía (se llama a mano o se engancha cuando el NDK esté fijo).
+tasks.register("cargoBuildCore") {
+    doLast {
+        val toolchain = android.ndkDirectory
+            .resolve("toolchains/llvm/prebuilt/linux-x86_64/bin")
+        listOf(
+            "arm64-v8a" to "aarch64-linux-android",
+            "armeabi-v7a" to "armv7a-linux-androideabi",
+            "x86_64" to "x86_64-linux-android",
+        ).forEach { (abi, triple) ->
+            exec {
+                workingDir = coreDir
+                commandLine("cargo", "build", "--release", "--target", triple)
+                environment(
+                    "CARGO_TARGET_${triple.uppercase().replace('-', '_')}_LINKER",
+                    toolchain.resolve("$triple-clang"),
+                )
+                environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
+            }
+            copy {
+                from(coreDir.resolve("target/$triple/release/libserverbox_core.so"))
+                into(file("src/main/jniLibs/$abi"))
+            }
+        }
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.05.00")
     implementation(composeBom)

@@ -12,15 +12,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.BufferedReader
-import java.io.File
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 /**
- * Supervises server child processes: start/stop, stdout/stderr pumping into the console
- * store and running-state exposed as a StateFlow for the UI.
+ * Supervises server child processes: start/stop, console pumping (done by the Rust core,
+ * which batches stdout/stderr) and running-state exposed as a StateFlow for the UI.
  *
  * Commands typed by the user go through a per-process queue so a blocked stdin pipe can
  * never freeze the UI thread.
@@ -28,14 +24,12 @@ import java.util.concurrent.TimeUnit
 class ProcessHost(
     private val console: ConsoleStore,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val pidDir: File = File(System.getProperty("java.io.tmpdir"), "serverbox-run"),
 ) {
 
     private val _running = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val running: StateFlow<Map<String, Boolean>> = _running
 
-    private val processes = ConcurrentHashMap<String, Process>()
-    private val pidFiles = ConcurrentHashMap<String, File>()
+    private val processes = ConcurrentHashMap<String, Int>()
     private val commands = ConcurrentHashMap<String, Channel<String>>()
     private val lock = Any()
 
@@ -47,58 +41,45 @@ class ProcessHost(
     fun start(config: ServerConfig, spec: LaunchSpec): Boolean {
         synchronized(lock) {
             if (processes.containsKey(config.id)) return false
-            runCatching { pidDir.mkdirs() }
-            val pidFile = File(pidDir, "${config.id}-${UUID.randomUUID()}.pid")
-            val process = try {
-                ProcessBuilder(wrap(spec.command, pidFile))
-                    .directory(spec.workDir)
-                    .redirectErrorStream(false)
-                    .apply { spec.env.forEach { (key, value) -> environment()[key] = value } }
-                    .start()
+            var failure: String? = null
+            val pid = try {
+                Core.nativeStart(
+                    spec.command.toTypedArray(),
+                    spec.workDir.absolutePath,
+                    spec.env.keys.toTypedArray(),
+                    spec.env.values.toTypedArray(),
+                    listener(config.id),
+                )
             } catch (e: Exception) {
-                pidFile.delete()
+                failure = e.message ?: e.javaClass.simpleName
+                -1
+            }
+            if (pid <= 0) {
                 console.append(
                     config.id,
-                    ConsoleLine("> No se pudo arrancar: ${e.message ?: e.javaClass.simpleName}", isError = true),
+                    ConsoleLine("> No se pudo arrancar${failure?.let { ": $it" } ?: ""}", isError = true),
                 )
                 return false
             }
 
-            processes[config.id] = process
-            pidFiles[config.id] = pidFile
+            processes[config.id] = pid
             _running.value = _running.value + (config.id to true)
-            val pid = ProcessTree.waitForPid(pidFile, 400)
             console.append(
                 config.id,
-                ConsoleLine("> Servidor \"${config.name}\" arrancado (pid ${pid ?: "?"})", isSystem = true),
+                ConsoleLine("> Servidor \"${config.name}\" arrancado (pid $pid)", isSystem = true),
             )
 
             val inbound = Channel<String>(COMMAND_QUEUE_CAPACITY)
             commands[config.id] = inbound
-            scope.launch {
-                pump(
-                    config.id,
-                    process.inputStream.reader(Charsets.UTF_8).buffered(64 * 1024),
-                    isError = false,
-                )
-            }
-            scope.launch {
-                pump(
-                    config.id,
-                    process.errorStream.reader(Charsets.UTF_8).buffered(64 * 1024),
-                    isError = true,
-                )
-            }
-            scope.launch { pumpCommands(config.id, inbound) }
-            scope.launch { awaitExit(config.id, process) }
+            scope.launch { pumpCommands(config.id, inbound, pid) }
             return true
         }
     }
 
     fun stop(id: String) {
-        val process = processes[id] ?: return
-        val pidFile = pidFiles[id]
-        scope.launch { terminateTree(process, pidFile) }
+        val pid = processes[id] ?: return
+        // nativeStop blocks up to 5 s waiting for the group to die; keep it off the caller.
+        scope.launch { Core.nativeStop(pid) }
     }
 
     fun stopAll() = runningIds().forEach { stop(it) }
@@ -121,133 +102,39 @@ class ProcessHost(
         }
     }
 
-    private suspend fun pumpCommands(id: String, inbound: Channel<String>) {
+    private suspend fun pumpCommands(id: String, inbound: Channel<String>, pid: Int) {
         for (text in inbound) {
-            val process = processes[id] ?: continue
             try {
-                process.outputStream.write((text + "\n").toByteArray())
-                process.outputStream.flush()
-                console.append(id, ConsoleLine("> $text", isSystem = true))
+                if (!Core.nativeWriteStdin(pid, text)) {
+                    console.append(id, ConsoleLine("> No se pudo enviar: el servidor ya no escucha", isError = true))
+                } else {
+                    console.append(id, ConsoleLine("> $text", isSystem = true))
+                }
             } catch (e: Exception) {
                 console.append(id, ConsoleLine("> No se pudo enviar: ${e.message}", isError = true))
             }
         }
     }
 
-    private suspend fun awaitExit(id: String, process: Process) {
-        var code: Int? = null
-        try {
-            code = process.waitFor()
-        } catch (_: InterruptedException) {
-            // The IO scope was cancelled; the child may still be alive, but the handler
-            // must not stay registered forever.
-        } finally {
+    /** Rust pumps the output and reports the exit; here we only mirror it into the maps. */
+    private fun listener(id: String) = object : Core.Listener {
+        override fun onLines(isError: Boolean, lines: Array<String>) {
+            console.appendAll(id, lines.map { ConsoleLine(it, isError = isError) })
+        }
+
+        override fun onExit(pid: Int, code: Int) {
             synchronized(lock) {
-                if (processes[id] === process) {
+                if (processes[id] == pid) {
                     commands.remove(id)?.close()
                     processes.remove(id)
-                    pidFiles.remove(id)?.delete()
                     _running.value = _running.value - id
                 }
             }
-        }
-        console.append(id, ConsoleLine("> Servidor detenido (código ${code ?: "?"})", isSystem = true))
-    }
-
-    /**
-     * Android's Process has no usable pid()/toHandle(), so the wrapper writes its PID
-     * before exec. Descendants are read from /proc and killed explicitly; otherwise a
-     * Forge/NeoForge run.sh shell exits but its Java child keeps running.
-     */
-    private fun terminateTree(process: Process, pidFile: File?) {
-        val root = pidFile?.let { ProcessTree.waitForPid(it, 1500) }
-        val rootStart = root?.let { ProcessTree.startTicks(it) }
-
-        if (root == null || rootStart == null) {
-            // No PID file (old install or a failed wrapper): best effort.
-            runCatching { process.destroy() }
-            if (!process.waitFor(KILL_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                runCatching { process.destroyForcibly() }
-            }
-            pidFile?.delete()
-            return
-        }
-
-        val known = LinkedHashSet<Int>()
-        fun capture() {
-            known.add(root)
-            ProcessTree.descendants(root).forEach { known.add(it) }
-        }
-
-        capture()
-        // Deepest first: children cannot respawn behind a parent that is already gone.
-        known.toList().asReversed().forEach { ProcessTree.signal(it, SIGNAL_TERM) }
-
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(GRACEFUL_WAIT_SECONDS)
-        while (System.nanoTime() < deadline) {
-            if (sameRoot(root, rootStart)) capture()
-            if (known.none { ProcessTree.exists(it) }) break
-            try {
-                Thread.sleep(50)
-            } catch (_: InterruptedException) {
-                break
-            }
-        }
-
-        // Only signal the root again if the PID still belongs to the same process.
-        if (sameRoot(root, rootStart)) known.add(root)
-        known.filter { ProcessTree.exists(it) }.forEach { ProcessTree.signal(it, SIGNAL_KILL) }
-        runCatching { process.destroyForcibly() }
-        runCatching { process.waitFor(KILL_WAIT_SECONDS, TimeUnit.SECONDS) }
-        pidFile?.delete()
-    }
-
-    private fun sameRoot(pid: Int, startTicks: Long): Boolean =
-        ProcessTree.exists(pid) && ProcessTree.startTicks(pid) == startTicks
-
-    /** Writes the shell PID before replacing itself with the real command. */
-    private fun wrap(command: List<String>, pidFile: File): List<String> {
-        val shell = if (File("/system/bin/sh").canExecute()) "/system/bin/sh" else "sh"
-        return listOf(
-            shell,
-            "-c",
-            "echo \$\$ > \"\$1\"; shift; exec \"\$@\"",
-            shell,
-            pidFile.absolutePath,
-        ) + command
-    }
-
-    private fun pump(id: String, reader: BufferedReader, isError: Boolean) {
-        val batch = ArrayList<ConsoleLine>(BATCH_SIZE)
-        fun flush() {
-            if (batch.isNotEmpty()) {
-                // appendAll copies into its own ring synchronously, so the batch is reusable.
-                console.appendAll(id, batch)
-                batch.clear()
-            }
-        }
-        try {
-            reader.use { r ->
-                while (true) {
-                    val line = r.readLine() ?: break
-                    batch += ConsoleLine(line, isError = isError)
-                    // Collapse bursts but flush a lone line immediately.
-                    if (batch.size >= BATCH_SIZE || !r.ready()) flush()
-                }
-            }
-        } catch (_: Exception) {
-            // Stream closed when the process dies; awaitExit reports the exit.
-        } finally {
-            flush()
+            console.append(id, ConsoleLine("> Servidor detenido (código $code)", isSystem = true))
         }
     }
 
     private companion object {
-        const val BATCH_SIZE = 64
         const val COMMAND_QUEUE_CAPACITY = 64
-        const val SIGNAL_TERM = 15
-        const val SIGNAL_KILL = 9
-        const val GRACEFUL_WAIT_SECONDS = 5L
-        const val KILL_WAIT_SECONDS = 2L
     }
 }

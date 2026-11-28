@@ -37,7 +37,6 @@ class ServerBoxApp : Application() {
         processHost = ProcessHost(
             console,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            File(filesDir, "run"),
         )
         runtimeInstaller = RuntimeInstaller(File(filesDir, "prefix"), File(filesDir, "cache"))
         terrariaInstaller = TerrariaInstaller(File(filesDir, "cache"))
