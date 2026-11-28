@@ -185,7 +185,8 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
-    implementation("org.tukaani:xz:1.9")
+    // Solo los tests construyen .deb sintéticos; la extracción vive en Rust.
+    testImplementation("org.tukaani:xz:1.9")
 
     // Instala el baseline profile en el dispositivo tras cada actualización.
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")

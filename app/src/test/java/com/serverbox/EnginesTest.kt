@@ -6,6 +6,7 @@ import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
 import com.serverbox.model.ServerFlavor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,6 +66,8 @@ class EnginesTest {
         assertEquals("-jar", cmd[cmd.indexOf("-jar")])
         assertEquals(Engines.MINECRAFT_JAR, cmd[cmd.indexOf("-jar") + 1])
         assertEquals("nogui", cmd.last())
+        // Los JVM de 32 bits abortan con -XX:+UseG1GC; no se fuerza ningún recolector.
+        assertFalse(cmd.any { it.startsWith("-XX:") })
         assertEquals(tmp.root, spec.workDir)
     }
 
@@ -243,7 +246,7 @@ class EnginesTest {
         val spec = Engines.build(config, tmp.root, javaPath = java.absolutePath)
 
         assertEquals(listOf("/system/bin/sh", "run.sh"), spec.command)
-        assertEquals("-Xms2048M -Xmx2048M -XX:+UseG1GC", spec.env["JAVA_TOOL_OPTIONS"])
+        assertEquals("-Xms2048M -Xmx2048M", spec.env["JAVA_TOOL_OPTIONS"])
     }
 
     @Test

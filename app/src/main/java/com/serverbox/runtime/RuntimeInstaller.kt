@@ -5,7 +5,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import org.tukaani.xz.XZInputStream
 
 class InstallException(message: String, cause: Throwable? = null) : Exception(message, cause)
 

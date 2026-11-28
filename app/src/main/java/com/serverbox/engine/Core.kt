@@ -46,6 +46,10 @@ object Core {
 
     external fun nativeHttpGet(url: String): String
     external fun nativeHttpGetBytes(url: String): ByteArray
+    // --- runtimes ---
+
+    external fun nativeDebExtract(debPath: String, prefixPath: String): Long
+
     external fun nativeHttpDownload(
         url: String,
         destPath: String,

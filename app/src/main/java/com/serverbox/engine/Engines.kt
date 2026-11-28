@@ -141,7 +141,10 @@ object Engines {
                 command = listOf("/system/bin/sh", "run.sh"),
                 workDir = dir,
                 env = runtimeEnv(File(java)) +
-                    mapOf("JAVA_TOOL_OPTIONS" to "-Xms${mem}M -Xmx${mem}M -XX:+UseG1GC"),
+                    // Sin -XX:+UseG1GC: los JVM de 32 bits (armv7) lo rechazan y el
+                    // servidor muere con "Option -XX:+UseG1GC not supported". El JVM
+                    // elige su recolector por defecto.
+                    mapOf("JAVA_TOOL_OPTIONS" to "-Xms${mem}M -Xmx${mem}M"),
             )
         }
 
@@ -154,7 +157,6 @@ object Engines {
                 java,
                 "-Xms${mem}M",
                 "-Xmx${mem}M",
-                "-XX:+UseG1GC",
                 "-Dfile.encoding=UTF-8",
                 "-jar",
                 jar,

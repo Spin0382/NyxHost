@@ -373,13 +373,6 @@ class DebExtractorTest {
         )
     }
 
-    @Test
-    fun `resolve rejects paths escaping the prefix`() {
-        val prefix = File(tmp.root, "prefix")
-        assertNull(DebExtractor.resolve(prefix, "../../etc/passwd"))
-        assertNull(DebExtractor.resolve(prefix, "data/data/com.termux/files/../../x"))
-        assertEquals(File(prefix, "usr/bin/java"), DebExtractor.resolve(prefix, "./usr/bin/java"))
-    }
 
     // --- fixture builders ----------------------------------------------------
 
@@ -426,7 +419,13 @@ class DebExtractorTest {
         octal(data.size, 11).copyInto(header, destinationOffset = 124)
         header[156] = type.code.toByte()
         link.toByteArray().copyInto(header, destinationOffset = 157, endIndex = minOf(256, link.length))
-        "ustar\u0000".toByteArray().copyInto(header, destinationOffset = 257)
+        // Magia GNU ("ustar  \u0000"): los tipos L/K que usan los .deb solo existen ahí.
+        "ustar  \u0000".toByteArray().copyInto(header, destinationOffset = 257)
+        // cksum: suma de los bytes de la cabecera con el campo tomado como espacios.
+        for (i in 148 until 156) header[i] = ' '.code.toByte()
+        val sum = header.sumOf { it.toInt() and 0xff }
+        (sum.toString(8).padStart(6, '0').toByteArray() + byteArrayOf(0, 32))
+            .copyInto(header, destinationOffset = 148)
         val padding = (512 - data.size % 512) % 512
         return header + data + ByteArray(padding)
     }

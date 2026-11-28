@@ -19,6 +19,7 @@ use std::time::Duration;
 pub mod model;
 pub mod repo;
 pub mod http;
+pub mod deb;
 
 use repo::Repository;
 
@@ -613,6 +614,31 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpDownload<'local>
         }
         Ok(())
     });
+}
+
+// --- deb JNI ----------------------------------------------------------------
+
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeDebExtract<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    deb_path: JString<'local>,
+    prefix_path: JString<'local>,
+) -> i64 {
+    catch_unwind_jni(&mut env, |env| {
+        let deb: String = env.get_string(&deb_path)?.into();
+        let prefix: String = env.get_string(&prefix_path)?.into();
+        match deb::extract(Path::new(&deb), Path::new(&prefix)) {
+            Ok(written) => Ok(written as i64),
+            Err(message) => {
+                throw(env, &message)?;
+                Ok(-1i64)
+            }
+        }
+    })
+    .unwrap_or(-1)
 }
 
 // --- tests -------------------------------------------------------------------
