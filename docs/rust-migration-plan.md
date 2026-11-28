@@ -161,10 +161,18 @@ se mudó de Kotlin a Rust.
 stdin con cola acotada (64) y stdout/stderr con batching (64 líneas) como hoy.
 Tests: `EnginesTest` (18), `ProcessHostTest`, `ProcessTreeTest` (este desaparece).
 
-**Fase 6 — túnel (1 sesión)**
-`PlayitStatus.kt`, `PollPolicy.kt` (triviales), `PlayitManager.kt` (672 LOC: spawn de
-playit, parseo ANSI, claim/provisioning, reintentos, descarga con progreso).
-Tests: `PlayitStatusTest`, `PollPolicyTest`.
+**Fase 6 — túnel (corte: solo el parseo)**
+`PlayitStatus.kt` → `native/serverbox-core/src/playit.rs`: escáner a mano (el crate
+`regex` costaría ~300 KB por ABI) con las mismas reglas que la regex de Kotlin, orden
+de aparición incluido, hosts excluidos y puerto opcional. Verificado con una cuenta
+real en el dispositivo: la dirección pública sigue saliendo (`*.tun.ply.gg:6047`).
+**`PlayitManager` se queda en Kotlin** (672 líneas): es la máquina de estados que
+alimenta Compose, guarda el secreto en prefs y encadena claim/provisioning sobre un
+servicio externo. No hace trabajo que Rust acelere y moverla pondría en riesgo un
+túnel que funciona; la supervisión del proceso ya es Rust desde la fase 5.
+`PollPolicy` también se queda: 15 líneas de aritmética, y moverla obligaría a
+duplicar sus constantes en los dos lados.
+Tests: 4 nuevos en Rust; `PlayitStatusTest` (4) los ejercita por JNI sin cambios.
 
 **Fase 7 — pegamento Service/UI (1 sesión)**
 `ServerService` observa el `running` de Rust; `AppViewModel` cambia solo los 3 puntos SAF
