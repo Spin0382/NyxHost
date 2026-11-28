@@ -15,3 +15,7 @@ Screenshot_*.jpg
 keystore.properties
 *.jks
 *.keystore
+.qoder/
+*.apk
+.hero-*.png
+backups/

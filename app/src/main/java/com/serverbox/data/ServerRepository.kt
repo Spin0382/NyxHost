@@ -35,16 +35,46 @@ class ServerRepository(private val root: File) {
         cache ?: load().also { cache = it }
     }
 
+    /**
+     * Lee el indice una vez y deja relleno el cache. Se lanza desde `Application` en IO para
+     * que el constructor del ViewModel, que va al hilo principal, encuentre casi siempre el
+     * trabajo hecho. No cambia lo que se pinta: si la precarga no termino, `list()` hace lo
+     * mismo que hacia antes.
+     */
+    fun preload() {
+        list()
+    }
+
     fun get(id: String): ServerConfig? = list().firstOrNull { it.id == id }
 
-    fun save(config: ServerConfig) = synchronized(lock) {
-        val current = cache ?: load()
-        val next = if (current.any { it.id == config.id }) {
-            current.map { if (it.id == config.id) config else it }
-        } else {
-            current + config
+    fun save(config: ServerConfig) {
+        stageSave(config)
+        flush()
+    }
+
+    /**
+     * Aplica [config] solo al cache. La UI se refresca al instante con `list()` y el disco
+     * queda para `flush()`, que se llama en IO: editar un nombre no bloquea el hilo de
+     * composicion con el copia-escribe-renombra del indice.
+     */
+    fun stageSave(config: ServerConfig) {
+        synchronized(lock) {
+            val current = cache ?: load()
+            cache = if (current.any { it.id == config.id }) {
+                current.map { if (it.id == config.id) config else it }
+            } else {
+                current + config
+            }
         }
-        persist(next)
+    }
+
+    /** Lleva el cache actual al indice. Escribir lo ultimo conocido evita que dos guardados
+     *  rapidos se completen del reves y dejen en disco la version vieja. */
+    fun flush() {
+        synchronized(lock) {
+            val current = cache ?: return
+            persist(current)
+        }
     }
 
     fun delete(id: String) {
@@ -57,6 +87,9 @@ class ServerRepository(private val root: File) {
     }
 
     fun rootDirFor(id: String): File = File(root, id).apply { mkdirs() }
+
+    /** Ruta sin crear el directorio: sondear si algo ya esta instalado no debe escribir en el disco. */
+    fun dirPathFor(id: String): File = File(root, id)
 
     fun dirSizeBytes(id: String): Long = dirSize(File(root, id))
 

@@ -62,11 +62,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun find(id: String): ServerConfig? =
         servers.value.firstOrNull { it.id == id } ?: repo.get(id)
 
-    fun create(config: ServerConfig) {
-        repo.save(config)
-        refresh()
-    }
-
     fun delete(id: String) {
         if (_busy.value[id] == true) {
             report(id, "Espera a que termine la instalación antes de borrar el servidor.")
@@ -92,9 +87,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Persists edited settings and pushes them to server.properties / serverconfig.txt / pumpkin.toml. */
     fun updateServer(config: ServerConfig) {
-        repo.save(config)
+        // El cache y el StateFlow se actualizan aqui mismo; el indice se escribe en IO. Si no,
+        // el click de "Guardar" pagaria en el hilo de UI el copia-escribe-renombra del indice.
+        repo.stageSave(config)
         refresh()
         viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repo.flush() }
+                .onFailure { report(config.id, "No se pudieron guardar los ajustes: ${it.message}") }
             runCatching { Engines.applySettings(config, repo.rootDirFor(config.id)) }
                 .onFailure { report(config.id, "No se pudieron escribir los ajustes: ${it.message}") }
         }
@@ -175,13 +174,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return size
     }
 
-    fun hasMinecraftJar(id: String): Boolean =
-        File(repo.rootDirFor(id), Engines.MINECRAFT_JAR).isFile
-
     /** True when the game server files for [id] are already on disk (any flavor). */
     fun isServerInstalled(id: String): Boolean {
         val config = find(id) ?: return false
-        val dir = repo.rootDirFor(id)
+        // Sondeo de solo lectura: `rootDirFor` creaba el directorio, y esto se ejecuta en la
+        // primera composición de la ficha antes de refrescarlo desde IO.
+        val dir = repo.dirPathFor(id)
         return when {
             config.type == GameType.TERRARIA ->
                 File(dir, "Linux/TerrariaServer.exe").isFile ||
@@ -583,8 +581,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _install.value = InstallState.Running("Preparando…", 0f)
                 val effective = withAvailablePort(config)
                 val finalConfig = if (pack != null) installPack(effective, pack) else installClassic(effective, addons)
-                repo.save(finalConfig)
+                repo.stageSave(finalConfig)
                 refresh()
+                withContext(Dispatchers.IO) { repo.flush() }
                 touchFs(config.id)
                 _install.value = InstallState.Done
                 onDone(finalConfig)

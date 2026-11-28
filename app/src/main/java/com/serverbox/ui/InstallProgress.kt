@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -22,10 +21,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.serverbox.ui.theme.PillShape
 
 /**
  * Single, shared install/download progress so every flavor and both entry points
@@ -35,7 +33,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun InstallProgressCard(
     state: AppViewModel.InstallState,
-    title: String = "Configurando tu servidor",
+    title: String? = null,
     container: Boolean = true,
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -45,7 +43,7 @@ fun InstallProgressCard(
     if (container) {
         Surface(
             modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         ) {
@@ -63,7 +61,7 @@ fun InstallProgressCard(
 @Composable
 private fun InstallProgressContent(
     state: AppViewModel.InstallState,
-    title: String,
+    title: String?,
     onRetry: (() -> Unit)?,
 ) {
     when (state) {
@@ -76,9 +74,8 @@ private fun InstallProgressContent(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    title,
+                    title ?: state.label,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -88,29 +85,35 @@ private fun InstallProgressContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
-                    .clip(RoundedCornerShape(50)),
+                    .clip(PillShape),
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = Color(0xFF232623),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    state.label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
+                // Sin título propio (pantalla de detalle) la etiqueta ya es la línea en negrita:
+                // repetirla debajo era el clásico doble mensaje.
+                if (title != null) {
+                    Text(
+                        state.label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
                 Text(
                     "${(state.fraction * 100).toInt()}%",
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
                 )
             }
         }
@@ -119,7 +122,6 @@ private fun InstallProgressContent(
             Text(
                 "La instalación falló",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.error,
             )
             Spacer(Modifier.height(4.dp))
@@ -132,22 +134,21 @@ private fun InstallProgressContent(
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = onRetry,
-                    shape = RoundedCornerShape(50),
+                    shape = PillShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                 ) {
-                    Text("REINTENTAR", fontWeight = FontWeight.Bold)
+                    Text("Reintentar")
                 }
             }
         }
 
         AppViewModel.InstallState.Done -> {
             Text(
-                "Listo ✓",
+                "Listo",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
             )
         }

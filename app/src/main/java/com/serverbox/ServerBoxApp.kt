@@ -11,6 +11,7 @@ import com.serverbox.tunnel.PlayitManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** Application-scoped singletons. No DI framework: keeps startup instant and the APK small. */
@@ -41,7 +42,12 @@ class ServerBoxApp : Application() {
         runtimeInstaller = RuntimeInstaller(File(filesDir, "prefix"), File(filesDir, "cache"))
         terrariaInstaller = TerrariaInstaller(File(filesDir, "cache"))
         playit = PlayitManager(File(filesDir, "playit"), console)
+
+        // El indice se lee en IO durante el arranque en lugar de en el primer frame.
+        startupScope.launch(Dispatchers.IO) { repository.preload() }
     }
+
+    private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
         fun from(context: Context): ServerBoxApp =

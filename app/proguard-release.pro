@@ -2,8 +2,10 @@
 # que ya activa -allowaccessmodification).
 
 # Nombres de excepción legibles: varios mensajes de error de la app usan
-# `e.javaClass.simpleName` ("No se pudo arrancar: …").
--keepnames class * extends java.lang.Exception
+# `e.javaClass.simpleName` ("No se pudo arrancar: …"). Acotado a las clases propias:
+# el wildcard `class *` anclaba 45 tipos, entre ellos ComposeRuntimeError y
+# MutationInterruptedException, que nunca se muestran y bloqueaban su optimización.
+-keepnames class com.serverbox.** extends java.lang.Exception
 
 # Stack traces útiles: conserva números de línea pero oculta el nombre real del archivo.
 -keepattributes SourceFile,LineNumberTable

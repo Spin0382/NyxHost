@@ -1,12 +1,22 @@
 package com.serverbox.ui
 
-import androidx.annotation.DrawableRes
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +24,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,11 +36,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
@@ -38,25 +49,22 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.derivedStateOf
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,26 +79,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.serverbox.R
 import com.serverbox.download.McDownloaders
 import com.serverbox.download.Modrinth
 import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
 import com.serverbox.model.ServerFlavor
+import com.serverbox.ui.theme.NyxMotion
+import com.serverbox.ui.theme.PillShape
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val LATEST = "Última"
-
-private val CardShape = RoundedCornerShape(22.dp)
-private val PillShape = RoundedCornerShape(50)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -102,6 +110,7 @@ fun SetupWizard(
     onDismiss: () -> Unit = {},
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
+    val motionScale = NyxMotion.durationScale()
     // Stable across retries/recreations so progress from a previous wizard cannot leak in.
     val wizardId = rememberSaveable { ServerConfig.newId() }
     var gameIndex by rememberSaveable { mutableIntStateOf(-1) }
@@ -240,44 +249,100 @@ fun SetupWizard(
             .imePadding()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(start = 12.dp, end = if (creating) 8.dp else 20.dp, top = 10.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (step > 0 && !installing) {
-                IconButton(onClick = { step-- }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+        // TopAppBar en vez de una Row propia: fija los 64 dp de alto y reserva el slot de
+        // navegacion, asi que el titulo ya no salta de posicion ni de altura al aparecer la
+        // flecha atras (antes la fila media lo que ocupara su hijo mas alto, 48 dp del boton
+        // contra 28 dp de la linea del titulo, y el hueco con el indicador cambiaba de
+        // 8,4 dp a 19,6 dp entre el paso 1 y el 2).
+        TopAppBar(
+            title = {
+                Text(
+                    if (creating) "Nuevo servidor" else "Configuración inicial",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                )
+            },
+            navigationIcon = {
+                if (step > 0 && !installing) {
+                    IconButton(onClick = { step-- }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                    }
                 }
-            }
-            Text(
-                if (creating) "Nuevo servidor" else "Setup guiado",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
+            },
+            actions = {
+                if (creating) {
+                    IconButton(onClick = onDismiss, enabled = !installing) {
+                        Icon(Icons.Default.Close, contentDescription = "Cerrar")
+                    }
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            modifier = Modifier.statusBarsPadding(),
+        )
+
+        // Fuera del scroll: en el paso de configuracion la pagina mide mas de dos pantallas y
+        // el indicador de progreso desaparecia justo cuando uno necesita saber en que paso esta.
+        if (step > 0) {
+            StepIndicator(
+                current = step + 1,
+                total = steps.size,
+                motionScale = motionScale,
+                modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp),
             )
-            if (creating) {
-                IconButton(onClick = onDismiss, enabled = !installing) {
-                    Icon(Icons.Default.Close, contentDescription = "Cerrar")
-                }
-            }
         }
 
-        Column(
+        // Eje compartido de Material 3: el paso que entra desacelera desde el borde de
+        // avance y el que sale acelera hacia fuera. Sin esto el wizard cortaba de golpe.
+        // El scroll va DENTRO de cada paso, no por fuera: AnimatedContent mide a la vez el
+        // contenido que entra y el que sale, y dentro de un verticalScroll (altura ilimitada)
+        // esa medición salia mal y el paso se pintaba cortado y con el titulo perdido.
+        AnimatedContent(
+            targetState = step,
+            contentAlignment = Alignment.TopStart,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    if (motionScale <= 0f) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val dir = if (forward) 1 else -1
+                        (
+                            slideInHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = NyxMotion.scaled(NyxMotion.DurationEnter, motionScale),
+                                    easing = NyxMotion.EmphasizedDecelerate,
+                                ),
+                            ) { it / 6 * dir } +
+                                fadeIn(tween(durationMillis = NyxMotion.scaled(NyxMotion.DurationMedium, motionScale)))
+                                ) togetherWith (
+                            slideOutHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = NyxMotion.scaled(NyxMotion.DurationSmall, motionScale),
+                                    easing = NyxMotion.EmphasizedAccelerate,
+                                ),
+                            ) { -it / 6 * dir } +
+                                fadeOut(tween(durationMillis = NyxMotion.scaled(NyxMotion.DurationSmall, motionScale)))
+                            )
+                    }
+                },
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-        ) {
-            Spacer(Modifier.height(10.dp))
-            StepIndicator(current = step + 1, total = steps.size)
-            Spacer(Modifier.height(20.dp))
-
-            when (current) {
+                .fillMaxWidth(),
+        ) { activeStep ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+            ) {
+                val current = steps[activeStep]
+                when (current) {
                 WizardStep.GAME -> GameStep(
+                    motionScale = motionScale,
                     selected = gameIndex,
                     onSelect = {
                         gameIndex = it
@@ -360,42 +425,29 @@ fun SetupWizard(
                     onTerrariaBuild = { terrariaBuild = it },
                     onInstall = { startInstall(null) },
                 )
+                }
+
+                Spacer(Modifier.height(24.dp))
             }
-            Spacer(Modifier.height(24.dp))
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (step < steps.lastIndex) {
-                Button(
+                InstallButton(
                     onClick = { step++ },
+                    label = "Siguiente",
                     enabled = step != 0 || gameIndex >= 0,
-                    shape = PillShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                ) {
-                    Text(
-                        "SIGUIENTE  →",
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
-                    )
-                }
+                )
             }
             if (!installing && !creating) {
                 TextButton(onClick = { vm.skipSetup() }) {
-                    Text("Omitir por ahora", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Omitir", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -444,26 +496,29 @@ fun SetupWizard(
 }
 
 @Composable
-private fun StepIndicator(current: Int, total: Int) {
-    Text(
-        "PASO $current DE $total",
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 2.sp,
-        style = MaterialTheme.typography.labelLarge,
-    )
-    Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun StepIndicator(
+    current: Int,
+    total: Int,
+    modifier: Modifier = Modifier,
+    motionScale: Float = 1f,
+) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         repeat(total) { index ->
+            val filled by animateColorAsState(
+                targetValue = if (index < current) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+                animationSpec = tween(
+                    durationMillis = NyxMotion.scaled(NyxMotion.DurationMedium, motionScale),
+                    easing = NyxMotion.Standard,
+                ),
+                label = "stepFill",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(5.dp)
                     .clip(PillShape)
-                    .background(
-                        if (index < current) MaterialTheme.colorScheme.primary
-                        else Color(0xFF232623),
-                    ),
+                    .background(filled),
             )
         }
     }
@@ -471,31 +526,24 @@ private fun StepIndicator(current: Int, total: Int) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GameStep(selected: Int, onSelect: (Int) -> Unit) {
+private fun GameStep(motionScale: Float, selected: Int, onSelect: (Int) -> Unit) {
     Text(
-        "¿Qué servidor quieres hostear?",
+        "Elige un juego",
         style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
     )
-    Spacer(Modifier.height(6.dp))
-    Text(
-        "Lanza servidores directamente desde tu Android.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
     GameCard(
+        motionScale = motionScale,
         title = "Minecraft",
-        subtitle = "Java Edition · Paper, Purpur, Fabric, Forge…",
         iconRes = R.drawable.ic_minecraft,
         selected = selected == 0,
         onClick = { onSelect(0) },
     )
     Spacer(Modifier.height(12.dp))
     GameCard(
+        motionScale = motionScale,
         title = "Terraria",
-        subtitle = "Servidor dedicado oficial · Puerto 7777",
         iconRes = R.drawable.ic_terraria,
         selected = selected == 1,
         onClick = { onSelect(1) },
@@ -505,26 +553,25 @@ private fun GameStep(selected: Int, onSelect: (Int) -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GameCard(
+    motionScale: Float,
     title: String,
-    subtitle: String,
     @DrawableRes iconRes: Int,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     Card(
         onClick = onClick,
-        shape = CardShape,
+        shape = MaterialTheme.shapes.large,
         border = if (selected) {
             BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
         } else {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         },
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) Color(0xFF0F2213)
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surface,
         ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+        modifier = Modifier.fillMaxWidth(),    ) {
         Row(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -532,7 +579,7 @@ private fun GameCard(
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
@@ -550,15 +597,8 @@ private fun GameCard(
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                     else MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             RadioDot(selected = selected)
@@ -621,59 +661,45 @@ private fun ConfigStep(
     footer: (@Composable () -> Unit)? = null,
 ) {
     Text(
-        "Configura tu servidor",
+        "Configuración",
         style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
     )
-    Spacer(Modifier.height(6.dp))
-    Text(
-        "Dale nombre y ajusta el mundo. Podrás cambiarlo luego desde los archivos.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
 
-    FieldLabel("Nombre del servidor")
     DarkField(
         value = name,
         onValueChange = onName,
-        placeholder = "ej. Mundo Supervivencia",
+        label = "Nombre",
+        example = "Mi servidor",
         modifier = Modifier.fillMaxWidth(),
     )
 
-    Spacer(Modifier.height(6.dp))
-    FieldLabel("Sugerencias")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("Survival World", "Creative Hub", "SMP Server", "Mini Games", "Modded World")
-            .forEach { suggestion ->
-                PillChip(text = suggestion, selected = false, onClick = { onName(suggestion) })
-            }
-    }
-
-    Spacer(Modifier.height(14.dp))
-    FieldLabel("Jugadores máx.")
+    Spacer(Modifier.height(16.dp))
     DarkField(
         value = players,
         onValueChange = onPlayers,
-        placeholder = "20",
+        label = "Jugadores máx.",
         numeric = true,
         modifier = Modifier.fillMaxWidth(),
     )
 
-    Spacer(Modifier.height(14.dp))
-    FieldLabel("MOTD · mensaje del día (opcional)")
+    Spacer(Modifier.height(16.dp))
     DarkField(
         value = motd,
         onValueChange = onMotd,
-        placeholder = "¡Bienvenidos!",
+        label = "MOTD",
+        example = "¡Bienvenidos!",
         modifier = Modifier.fillMaxWidth(),
     )
 
     if (isMinecraft) {
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         FieldLabel("Modo de juego")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
             ServerConfig.MC_GAMEMODES.forEach { mode ->
                 PillChip(
                     text = mode.replaceFirstChar { it.uppercase() },
@@ -683,9 +709,12 @@ private fun ConfigStep(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         FieldLabel("Dificultad")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
             ServerConfig.MC_DIFFICULTIES.forEach { level ->
                 PillChip(
                     text = level.replaceFirstChar { it.uppercase() },
@@ -695,24 +724,20 @@ private fun ConfigStep(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         ToggleRow("Permitir cuentas no premium", allowNonPremium, onAllowNonPremium)
 
         if (showJvmMemory) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             MemorySection(memory)
-        } else {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Pumpkin es nativo: usa la última versión de Minecraft y no necesita Java ni memoria JVM.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     } else {
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         FieldLabel("Tamaño del mundo")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
             ServerConfig.TERRARIA_SIZES.forEachIndexed { index, label ->
                 PillChip(
                     text = label,
@@ -722,9 +747,12 @@ private fun ConfigStep(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         FieldLabel("Dificultad")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
             ServerConfig.TERRARIA_DIFFICULTIES.forEachIndexed { index, label ->
                 PillChip(
                     text = label,
@@ -734,22 +762,22 @@ private fun ConfigStep(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-        FieldLabel("Contraseña (opcional)")
+        Spacer(Modifier.height(16.dp))
         DarkField(
             value = password,
             onValueChange = onPassword,
-            placeholder = "sin contraseña",
+            label = "Contraseña",
+            example = "Sin contraseña",
             modifier = Modifier.fillMaxWidth(),
         )
     }
 
-    Spacer(Modifier.height(14.dp))
-    FieldLabel("Semilla del mundo (opcional)")
+    Spacer(Modifier.height(16.dp))
     DarkField(
         value = seed,
         onValueChange = onSeed,
-        placeholder = "aleatoria",
+        label = "Semilla",
+        example = "Aleatoria",
         modifier = Modifier.fillMaxWidth(),
     )
 
@@ -769,29 +797,24 @@ private fun MemorySection(memory: MutableFloatState) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FieldLabel("Memoria JVM")
+        FieldLabel("Memoria")
         Text(
             "${(value / 1024f).let { "%.1f".format(it) }} GB",
             color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
             style = MaterialTheme.typography.titleMedium,
         )
     }
-    Slider(
+    AnimatedMemorySlider(
         value = value,
         onValueChange = { memory.floatValue = it },
-        valueRange = 256f..4096f,
-        steps = 14,
-        colors = SliderDefaults.colors(
-            thumbColor = MaterialTheme.colorScheme.primary,
-            activeTrackColor = MaterialTheme.colorScheme.primary,
-            inactiveTrackColor = Color(0xFF232623),
-        ),
     )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PillChip(text = "Bajo · 0.5 GB", selected = value == 512f, onClick = { memory.floatValue = 512f })
-        PillChip(text = "Recomendado · 1 GB", selected = value == 1024f, onClick = { memory.floatValue = 1024f })
-        PillChip(text = "Alto · 2 GB", selected = value == 2048f, onClick = { memory.floatValue = 2048f })
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PillChip(text = "0.5 GB", selected = value == 512f, onClick = { memory.floatValue = 512f })
+        PillChip(text = "1 GB", selected = value == 1024f, onClick = { memory.floatValue = 1024f })
+        PillChip(text = "2 GB", selected = value == 2048f, onClick = { memory.floatValue = 2048f })
     }
 }
 
@@ -809,14 +832,10 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-            ),
-        )
+        // Sin override de colores: con el esquema tonal completo, los valores por defecto de
+        // Material3 (onPrimary/primary marcado, outline/surfaceContainerHighest sin marcar)
+        // ya salen del verde de la app. Sobrescribirlos era tapar los roles que faltaban.
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -846,19 +865,11 @@ private fun VersionStep(
     }
 
     Text(
-        "Elige tu versión",
+        "Versión",
         style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
     )
-    Spacer(Modifier.height(6.dp))
-    Text(
-        if (isMinecraft) "La configuramos por ti en el primer arranque."
-        else "Servidor dedicado oficial de Re-Logic.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
 
     if (isMinecraft) {
         val loaded = mcVersions
@@ -880,8 +891,7 @@ private fun VersionStep(
 
             loaded.isEmpty() -> {
                 Text(
-                    "No se pudieron cargar las versiones (¿sin conexión?). " +
-                        "Se usará la última versión estable.",
+                    "No se pudieron cargar las versiones. Se usará la última estable.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -890,12 +900,12 @@ private fun VersionStep(
             else -> {
                 FeaturedCard(
                     title = "Minecraft ${loaded.first()}",
-                    subtitle = "Última versión, recomendada",
+                    subtitle = "Recomendada",
                     selected = version == LATEST,
                     onClick = { onVersion(LATEST) },
                 )
-                Spacer(Modifier.height(14.dp))
-                FieldLabel("Elegir otra versión")
+                Spacer(Modifier.height(16.dp))
+                FieldLabel("Otras versiones")
                 Spacer(Modifier.height(8.dp))
                 VersionGrid(
                     options = remember(loaded) { loaded.drop(1) },
@@ -927,7 +937,7 @@ private fun InstallFooter(vm: AppViewModel, wizardId: String, onInstall: () -> U
     val scoped = if (installServerId == wizardId) install else AppViewModel.InstallState.Idle
     when (scoped) {
         AppViewModel.InstallState.Idle ->
-            InstallButton(onClick = onInstall, label = "INSTALAR  →")
+            InstallButton(onClick = onInstall, label = "Instalar")
         else ->
             InstallProgressCard(
                 state = scoped,
@@ -940,19 +950,34 @@ private fun InstallFooter(vm: AppViewModel, wizardId: String, onInstall: () -> U
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InstallButton(onClick: () -> Unit, label: String) {
+private fun InstallButton(
+    onClick: () -> Unit,
+    label: String,
+    enabled: Boolean = true,
+) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         shape = PillShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
         modifier = Modifier
             .fillMaxWidth()
             .height(54.dp),
     ) {
-        Text(label, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        // labelLarge lo aporta el propio Button: antes se pisaba con Bold + letterSpacing de
+        // 1 sp y la etiqueta iba en mayusculas, que es el patron de botones de Material 2.
+        Text(label)
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -966,13 +991,13 @@ private fun FeaturedCard(
 ) {
     Card(
         onClick = onClick,
-        shape = CardShape,
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(
             if (selected) 2.dp else 1.dp,
             if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         ),
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) Color(0xFF0F2213) else MaterialTheme.colorScheme.surface,
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -984,11 +1009,10 @@ private fun FeaturedCard(
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                     else MaterialTheme.colorScheme.onSurface,
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -1043,21 +1067,25 @@ private fun VersionButton(
     Box(
         modifier = modifier
             .height(52.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surface)
+            .clip(MaterialTheme.shapes.medium)
+            // Seleccion = relleno de contenedor, igual que tarjetas y chips. Antes solo cambio
+            // de borde y de color de texto, y quedaba otro lenguaje visual distinto.
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surface
+            )
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
                 color = if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.outline,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) MaterialTheme.colorScheme.primary
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
             else MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -1079,51 +1107,56 @@ private fun FieldLabel(text: String) {
 private fun DarkField(
     value: String,
     onValueChange: (String) -> Unit,
-    placeholder: String,
+    label: String,
+    example: String? = null,
     modifier: Modifier = Modifier,
     numeric: Boolean = false,
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        placeholder = { Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-        singleLine = true,
-        keyboardOptions = if (numeric) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
-        shape = RoundedCornerShape(14.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-            cursorColor = MaterialTheme.colorScheme.primary,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-        ),
-        modifier = modifier,
-    )
+    // Criterio del proyecto: el label dentro del borde solo en campos de seleccion (el valor
+    // nunca esta vacio, asi que no se confunde). En un campo editable vacio el label en reposo
+    // se lee como si fuera el contenido, y el ejemplo dejaba de verse. Va arriba, y el nombre
+    // accesible se declara aparte para que TalkBack lo anuncie.
+    Column {
+        FieldLabel(label)
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = example?.let { { Text(it) } },
+            singleLine = true,
+            keyboardOptions = if (numeric) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
+            shape = MaterialTheme.shapes.medium,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                cursorColor = MaterialTheme.colorScheme.primary,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            ),
+            modifier = modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = label },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PillChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
+    val check: @Composable () -> Unit = { Icon(Icons.Filled.Check, contentDescription = null) }
+    FilterChip(
+        selected = selected,
         onClick = onClick,
-        shape = PillShape,
-        border = BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-        ),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-        )
-    }
+        label = { Text(text) },
+        // null cuando no hay check: reservar el slot dejaba un hueco vacio en cada chip sin
+        // seleccionar. Sin slot la etiqueta se desplaza al seleccionar, que es como se
+        // comporta el chip de filtro de Material 3.
+        leadingIcon = if (selected) check else null,
+        // Material3 pinta el chip a 32 dp y no expande el area tactil por si solo (visto en
+        // el bytecode de ChipKt de 1.2.1), y 32 dp queda bajo el minimo de accesibilidad.
+        modifier = Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1143,35 +1176,27 @@ private fun SoftwareStep(
     onExploreAddons: () -> Unit,
 ) {
     Text(
-        "Software y mods",
+        "Software",
         style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
     )
-    Spacer(Modifier.height(6.dp))
-    Text(
-        "Elige el motor del servidor y, si quieres, añade mods o un modpack.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
 
     if (packHit != null && packVersion != null) {
         FieldLabel("Modpack seleccionado")
         Card(
-            shape = CardShape,
+            shape = MaterialTheme.shapes.large,
             border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F2213)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(16.dp)) {
                 Text(
                     packHit.title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(4.dp))
                 val packFlavor = loaderFromName(packVersion.loaders.firstOrNull().orEmpty())
                 val packMc = packVersion.gameVersions.firstOrNull().orEmpty()
                 Text(
@@ -1182,13 +1207,7 @@ private fun SoftwareStep(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "El pack instala su propio loader y sus mods; podrás añadir más después.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onExplorePack) { Text("Cambiar") }
                     TextButton(onClick = onRemovePack) {
@@ -1200,8 +1219,10 @@ private fun SoftwareStep(
         return
     }
 
-    FieldLabel("Software del servidor")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         ServerFlavor.entries.forEach { option ->
             FlavorChip(
                 flavor = option,
@@ -1212,12 +1233,6 @@ private fun SoftwareStep(
     }
 
     if (!Modrinth.supportsAddons(flavor)) {
-        Spacer(Modifier.height(14.dp))
-        Text(
-            "Este software no carga mods ni plugins.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         return
     }
 
@@ -1228,14 +1243,9 @@ private fun SoftwareStep(
         emptyList()
     }
 
-    Spacer(Modifier.height(14.dp))
-    FieldLabel("Se instalarán (${presetRows.size + browsed.size})")
-    if (presetRows.isEmpty() && browsed.isEmpty()) {
-        Text(
-            "Sin mods, se instalará limpio.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    if (presetRows.isNotEmpty() || browsed.isNotEmpty()) {
+        Spacer(Modifier.height(16.dp))
+        FieldLabel("Mods")
     }
     presetRows.forEach { mod ->
         QueueRow(title = mod.title, subtitle = "Optimización", onRemove = { onTogglePreset(mod.slug) })
@@ -1245,19 +1255,19 @@ private fun SoftwareStep(
     }
     if (flavor == ServerFlavor.FABRIC && presetRows.size < OPTIMIZATION_MODS.size) {
         TextButton(onClick = onRestorePreset) {
-            Text("Recomendar optimización", color = MaterialTheme.colorScheme.primary)
+            Text("Restaurar mods", color = MaterialTheme.colorScheme.primary)
         }
     }
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(12.dp))
     OutlinedButton(onClick = onExploreAddons, modifier = Modifier.fillMaxWidth()) {
-        Text(if (isPlugin) "Explorar plugins en Modrinth" else "Explorar mods en Modrinth")
+        Text(if (isPlugin) "Añadir plugins" else "Añadir mods")
     }
 
     if (!isPlugin) {
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onExplorePack, modifier = Modifier.fillMaxWidth()) {
-            Text("Instalar desde un modpack")
+            Text("Usar un modpack")
         }
     }
 }

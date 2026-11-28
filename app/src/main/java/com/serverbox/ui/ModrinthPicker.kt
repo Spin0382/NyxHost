@@ -1,5 +1,7 @@
 package com.serverbox.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,7 +21,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -49,15 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.serverbox.download.Modrinth
-import android.content.Intent
 import kotlinx.coroutines.CancellationException
-import android.net.Uri
-import androidx.compose.ui.platform.LocalContext
 
 /**
  * Full-screen Modrinth search used by the setup wizard (queue mode). Same visual language
@@ -129,7 +127,6 @@ internal fun ModrinthPicker(
             Text(
                 title,
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
@@ -148,7 +145,7 @@ internal fun ModrinthPicker(
                     page = 0
                     tick++
                 }),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
@@ -161,7 +158,7 @@ internal fun ModrinthPicker(
                 modifier = Modifier.fillMaxWidth(),
             )
             if (searching || error != null) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 if (searching) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -207,7 +204,7 @@ internal fun ModrinthPicker(
                     )
                 }
             }
-            items(results, key = { it.projectId }) { hit ->
+            items(results, key = { it.projectId }, contentType = { "project" }) { hit ->
                 PickRow(
                     hit = hit,
                     queued = hit.projectId in queued || hit.slug in queued,
@@ -265,7 +262,6 @@ private fun PickRow(
             Text(
                 hit.title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -289,11 +285,11 @@ private fun PickRow(
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(MaterialTheme.shapes.small)
                 .border(
                     1.dp,
                     if (queued) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                    RoundedCornerShape(12.dp),
+                    MaterialTheme.shapes.small,
                 )
                 .clickable(enabled = !queued, onClick = onPick),
             contentAlignment = Alignment.Center,

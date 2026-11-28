@@ -1,11 +1,14 @@
 package com.serverbox.ui
 
+import androidx.compose.foundation.background
+import com.serverbox.ui.theme.GoogleSansCode
+import com.serverbox.ui.theme.ambientGlow
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -60,8 +61,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.foundation.interaction.DragInteraction
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,18 +69,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.serverbox.data.ConsoleLine
 import com.serverbox.download.Modrinth
 import com.serverbox.model.GameType
+import com.serverbox.ui.theme.PillShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -89,13 +88,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val PillShape = RoundedCornerShape(50)
-private val OnlineGreen = Color(0xFF63E27B)
-private val OfflineGray = Color(0xFF6C736C)
-
 /** Backward travel (px) a drag must net before it counts as "reading history". */
 private const val DRAG_PAUSE_SLOP_PX = 24
-private val StopRed = Color(0xFFB3453C)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,98 +142,100 @@ fun ServerDetailScreen(
         dirSizeLabel = formatBytes(bytes)
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        config.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface,
+    // Halo bajo el Scaffold: dos planos de luz que cambian de color con el servidor.
+    Box(modifier = Modifier.fillMaxSize().ambientGlow(isRunning)) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            config.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showTunnel = true }) {
+                            Icon(
+                                Icons.Default.Public,
+                                contentDescription = "Túnel",
+                            )
+                        }
+                        IconButton(onClick = { onOpenFiles(id) }) {
+                            Icon(
+                                Icons.Outlined.FolderOpen,
+                                contentDescription = "Archivos del servidor",
+                            )
+                        }
+                        IconButton(onClick = { onOpenSettings(id) }) {
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "Ajustes del servidor",
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                )
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .padding(padding)
+                    .fillMaxSize()
+                    .imePadding()
+                    .padding(horizontal = 12.dp),
+            ) {
+                ServerHero(
+                    config = config,
+                    isRunning = isRunning,
+                    canDownload = needsDownload,
+                    downloadEnabled = !isInstalling,
+                    onToggle = { if (isRunning) vm.stop(id) else vm.start(id) },
+                    onDownload = { vm.downloadServer(id) },
+                    onOpenMods = { onOpenMods(id) },
+                    onDelete = { showDelete = true },
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                InfoCard(
+                    software = if (config.type == GameType.MINECRAFT) config.flavor.label else "Terraria",
+                    port = config.port,
+                    size = if (dirSizeLabel.isEmpty()) "…" else dirSizeLabel,
+                    extra = if (config.type == GameType.MINECRAFT) "${config.memoryMb} MB RAM" else "",
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                if (isInstalling) {
+                    InstallSection(vm = vm, onRetry = { vm.downloadServer(id) })
+                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.height(12.dp))
+                } else {
+                    ConsoleSection(
+                        vm = vm,
+                        id = id,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showTunnel = true }) {
-                        Icon(
-                            Icons.Default.Public,
-                            contentDescription = "Túnel",
-                        )
-                    }
-                    IconButton(onClick = { onOpenFiles(id) }) {
-                        Icon(
-                            Icons.Outlined.FolderOpen,
-                            contentDescription = "Archivos del servidor",
-                        )
-                    }
-                    IconButton(onClick = { onOpenSettings(id) }) {
-                        Icon(
-                            Icons.Default.Settings,
-                            contentDescription = "Ajustes del servidor",
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .imePadding()
-                .padding(horizontal = 12.dp),
-        ) {
-            ServerHero(
-                config = config,
-                isRunning = isRunning,
-                canDownload = needsDownload,
-                downloadEnabled = !isInstalling,
-                onToggle = { if (isRunning) vm.stop(id) else vm.start(id) },
-                onDownload = { vm.downloadServer(id) },
-                onOpenMods = { onOpenMods(id) },
-                onDelete = { showDelete = true },
-            )
-
-            Spacer(Modifier.height(10.dp))
-
-            InfoCard(
-                software = if (config.type == GameType.MINECRAFT) config.flavor.label else "Terraria",
-                port = config.port,
-                size = if (dirSizeLabel.isEmpty()) "…" else dirSizeLabel,
-                extra = if (config.type == GameType.MINECRAFT) "${config.memoryMb} MB RAM" else "",
-            )
-
-            Spacer(Modifier.height(10.dp))
-
-            if (isInstalling) {
-                InstallSection(vm = vm, onRetry = { vm.downloadServer(id) })
-                Spacer(Modifier.weight(1f))
-                Spacer(Modifier.height(10.dp))
-            } else {
-                ConsoleSection(
-                    vm = vm,
-                    id = id,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                CommandBar(
-                    enabled = isRunning,
-                    onSend = { command -> vm.sendCommand(id, command) },
-                )
-                Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
+                    CommandBar(
+                        enabled = isRunning,
+                        onSend = { command -> vm.sendCommand(id, command) },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
             }
-        }
+    }
     }
 
     if (showDelete) {
@@ -293,14 +289,11 @@ private fun BatteryOptimizationDialog(onAllow: () -> Unit, onDismiss: () -> Unit
         onDismissRequest = onDismiss,
         title = { Text("Mantén el servidor activo") },
         text = {
-            Text(
-                "Para que el servidor siga funcionando en segundo plano, desactiva la " +
-                    "optimización de batería para ServerBox en los ajustes del sistema.",
-            )
+            Text("Sin esta excepción, Android puede suspender el servidor con la pantalla apagada.")
         },
         confirmButton = {
             TextButton(onClick = onAllow) {
-                Text("DESACTIVAR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text("Desactivar", color = MaterialTheme.colorScheme.primary)
             }
         },
         dismissButton = {
@@ -339,28 +332,11 @@ private fun ServerHero(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (isRunning) OnlineGreen else OfflineGray),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (isRunning) "EN LÍNEA" else "FUERA DE LÍNEA",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LogoTile(logoRes = serverLogoRes(config), size = 56.dp, highlighted = isRunning)
                 Spacer(Modifier.width(14.dp))
@@ -368,12 +344,11 @@ private fun ServerHero(
                     Text(
                         text = config.name,
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = buildString {
                             if (config.type == GameType.MINECRAFT) {
@@ -385,7 +360,6 @@ private fun ServerHero(
                             } else {
                                 append("Terraria")
                             }
-                            append(" · Máx. ${config.maxPlayers} jugadores")
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -394,14 +368,14 @@ private fun ServerHero(
                     )
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onToggle,
                     shape = PillShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isRunning) StopRed else MaterialTheme.colorScheme.primary,
-                        contentColor = if (isRunning) Color(0xFF1A0806) else MaterialTheme.colorScheme.onPrimary,
+                        containerColor = if (isRunning) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primary,
+                        contentColor = if (isRunning) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimary,
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
@@ -415,9 +389,7 @@ private fun ServerHero(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (isRunning) "DETENER" else "INICIAR",
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
+                        if (isRunning) "Detener" else "Iniciar",
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -466,7 +438,7 @@ private fun HeroIconButton(
         enabled = enabled,
         modifier = Modifier
             .size(48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Icon(
@@ -481,7 +453,7 @@ private fun HeroIconButton(
 private fun InfoCard(software: String, port: Int, size: String, extra: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
@@ -518,11 +490,10 @@ private fun Stat(label: String, value: String) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             value,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -626,9 +597,9 @@ private fun ConsoleView(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF0D0F0D),
-        border = BorderStroke(1.dp, Color(0xFF2E332E)),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(
@@ -638,10 +609,8 @@ private fun ConsoleView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "CONSOLA",
-                    color = Color(0xFF8A968A),
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp,
+                    "Consola",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall,
                 )
                 Spacer(Modifier.weight(1f))
@@ -655,7 +624,7 @@ private fun ConsoleView(
                     Icon(
                         Icons.Default.Clear,
                         contentDescription = "Limpiar consola",
-                        tint = Color(0xFF8A968A),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -667,8 +636,8 @@ private fun ConsoleView(
             ) {
                 if (lines.isEmpty()) {
                     Text(
-                        "La consola está vacía.\nArranca el servidor para ver la salida.",
-                        color = Color(0xFF78877A),
+                        "Sin salida.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -685,11 +654,11 @@ private fun ConsoleView(
                             Text(
                                 text = line.text,
                                 color = when {
-                                    line.isError -> Color(0xFFFFB4AB)
-                                    line.isSystem -> Color(0xFF63E27B)
-                                    else -> Color(0xFFD5DBD3)
+                                    line.isError -> MaterialTheme.colorScheme.error
+                                    line.isSystem -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.onSurface
                                 },
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = GoogleSansCode,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
                             )
@@ -743,7 +712,7 @@ private fun CommandBar(enabled: Boolean, onSend: (String) -> Unit) {
             singleLine = true,
             enabled = enabled,
             placeholder = { Text(if (enabled) "Comando…" else "Servidor detenido") },
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { submit() }),
         )

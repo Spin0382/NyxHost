@@ -1,5 +1,7 @@
 package com.serverbox.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -65,7 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -73,12 +75,10 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.serverbox.data.AddonFiles
 import com.serverbox.download.McDownloaders
@@ -88,12 +88,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import android.content.Intent
-import android.net.Uri
 
 private const val PAGE_SIZE = 20
-private val CardShape = RoundedCornerShape(20.dp)
-private val PillShape = RoundedCornerShape(50)
 
 /**
  * Mods / plugins manager for a Minecraft server, laid out like the AnvilMC screen:
@@ -231,7 +227,6 @@ fun AddonsScreen(
                     Text(
                         title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 },
@@ -359,12 +354,6 @@ fun AddonsScreen(
             title = { Text("Dependencias requeridas") },
             text = {
                 Column {
-                    Text(
-                        "Estos addons son necesarios para que funcione. Misma versión y loader.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(10.dp))
                     deps.forEach { (projectId, name) ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -413,22 +402,20 @@ private fun InstalledCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Column(Modifier.padding(14.dp)) {
             Text(
-                "INSTALADO",
+                "Instalado",
                 style = MaterialTheme.typography.labelMedium,
-                letterSpacing = 1.5.sp,
-                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             if (files.isEmpty()) {
                 Text(
-                    "Nada por aquí todavía.",
+                    if (title == "Plugins") "Sin plugins." else "Sin mods.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp),
@@ -437,17 +424,17 @@ private fun InstalledCard(
                 // A modpack can ship hundreds of jars: compose only the visible rows. The
                 // bounded height keeps the card look and leaves the page scroll for search.
                 LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                    items(files, key = { it.relativePath }) { entry ->
+                    items(files, key = { it.relativePath }, contentType = { "file" }) { entry ->
                         InstalledRow(entry = entry, onClick = { onOpenActions(entry) })
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .dashedBorder(Color(0xFF3A403A))
+                    .clip(MaterialTheme.shapes.medium)
+                    .dashedBorder(MaterialTheme.colorScheme.outlineVariant)
                     .clickable(onClick = onAddOwn)
                     .padding(vertical = 12.dp),
                 horizontalArrangement = Arrangement.Center,
@@ -491,7 +478,7 @@ private fun InstalledRow(entry: AppViewModel.FileEntry, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (disabled) "Desactivado · ${entry.subtitle.substringBefore(" ·")}" else entry.subtitle,
+                if (disabled) "Desactivado" else entry.subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -511,7 +498,7 @@ private fun GenericAddonIcon(disabled: Boolean) {
     Box(
         modifier = Modifier
             .size(40.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.small)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
@@ -546,7 +533,7 @@ private fun SearchCard(
     val pages = if (totalHits == 0) 1 else (totalHits + PAGE_SIZE - 1) / PAGE_SIZE
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
@@ -563,7 +550,7 @@ private fun SearchCard(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
@@ -650,7 +637,7 @@ private fun SearchCard(
                 }
                 if (version.isNotBlank()) {
                     Text(
-                        "Filtrando por Minecraft $version y tu loader.",
+                        "Solo compatibles con Minecraft $version",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -681,7 +668,6 @@ private fun ResultRow(
             Text(
                 hit.title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -705,11 +691,11 @@ private fun ResultRow(
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(MaterialTheme.shapes.small)
                 .border(
                     1.dp,
                     if (installed) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                    RoundedCornerShape(12.dp),
+                    MaterialTheme.shapes.small,
                 )
                 .clickable(enabled = !installed, onClick = onInstall),
             contentAlignment = Alignment.Center,
@@ -744,13 +730,12 @@ private fun AddonActionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
             Text(
                 AddonFiles.stripDisabled(entry.name),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -803,13 +788,12 @@ private fun VersionSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
             Text(
                 hit.title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
@@ -817,7 +801,7 @@ private fun VersionSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             when {
                 versions == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -830,7 +814,7 @@ private fun VersionSheet(
                 }
 
                 versions.isEmpty() -> Text(
-                    "No hay versiones compatibles con tu loader y versión.",
+                    "No hay versiones compatibles.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -904,12 +888,18 @@ internal fun RemoteIcon(url: String?, size: Dp) {
     }
 }
 
-private fun Modifier.dashedBorder(color: Color, radius: Dp = 14.dp): Modifier = drawBehind {
-    drawRoundRect(
-        color = color,
-        cornerRadius = CornerRadius(radius.toPx()),
-        style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
-    )
+private fun Modifier.dashedBorder(color: Color, radius: Dp = 14.dp): Modifier = drawWithCache {
+    // El trazo y su PathEffect se construyen una vez por tamaño: en `drawBehind` se
+    // asignaban en cada pasada de dibujado. Mismo resultado, mismos píxeles.
+    val stroke = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
+    val corner = CornerRadius(radius.toPx())
+    onDrawBehind {
+        drawRoundRect(
+            color = color,
+            cornerRadius = corner,
+            style = stroke,
+        )
+    }
 }
 
 private fun humanSize(bytes: Long): String = when {
