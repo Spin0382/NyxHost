@@ -23,7 +23,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,7 +77,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -195,8 +197,10 @@ fun ServerDetailScreen(
             },
         ) { padding ->
             // Con el teclado abierto la cabecera e info se comen el alto y la consola
-            // quedaba en dos líneas: al escribir un comando se pliegan y la consola crece.
-            var typing by rememberSaveable { mutableStateOf(false) }
+            // quedaba en dos líneas: mientras el IME esté visible se pliegan y la consola
+            // crece. Se mira el IME y no el foco: "atrás" cierra el teclado sin quitar foco.
+            @OptIn(ExperimentalLayoutApi::class)
+            val typing = WindowInsets.isImeVisible
             Column(
                 modifier = Modifier
                     .padding(padding)
@@ -248,7 +252,6 @@ fun ServerDetailScreen(
                     CommandBar(
                         enabled = isRunning,
                         onSend = { command -> vm.sendCommand(id, command) },
-                        onTyping = { typing = it },
                     )
                     Spacer(Modifier.height(12.dp))
                 }
@@ -708,7 +711,7 @@ private fun ConsoleView(
 }
 
 @Composable
-private fun CommandBar(enabled: Boolean, onSend: (String) -> Unit, onTyping: (Boolean) -> Unit = {}) {
+private fun CommandBar(enabled: Boolean, onSend: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val submit = {
         if (text.isNotBlank()) {
@@ -726,9 +729,7 @@ private fun CommandBar(enabled: Boolean, onSend: (String) -> Unit, onTyping: (Bo
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
-            modifier = Modifier
-                .weight(1f)
-                .onFocusChanged { onTyping(it.isFocused) },
+            modifier = Modifier.weight(1f),
             singleLine = true,
             enabled = enabled,
             placeholder = { Text(if (enabled) "Comando…" else "Servidor detenido") },
