@@ -23,6 +23,21 @@ jobs:
       - name: Rust targets for Android
         run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
+      # Con los secrets KEYSTORE_BASE64 + KEYSTORE_PROPERTIES el APK sale firmado con
+      # la key propia; sin ellos, con la debug key (mismo comportamiento que en local).
+      # En KEYSTORE_PROPERTIES, storeFile debe ser "keystore.jks" (se escribe en app/).
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PROPERTIES: ${{ secrets.KEYSTORE_PROPERTIES }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/keystore.jks
+            printf '%s\n' "$KEYSTORE_PROPERTIES" > keystore.properties
+          else
+            echo "Sin keystore en secrets: el APK saldrá firmado con la debug key"
+          fi
+
       - name: Tests and release build
         run: ./gradlew testDebugUnitTest cargoBuildCore assembleRelease
 
