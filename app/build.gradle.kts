@@ -142,11 +142,11 @@ tasks.register("cargoBuildCore") {
             .resolve("toolchains/llvm/prebuilt/linux-x86_64/bin")
         // (abi, target de Rust, clang del NDK con el sufijo de la API, minSdk 26)
         listOf(
-            "arm64-v8a" to Triple("aarch64-linux-android", "aarch64-linux-android26-clang"),
-            "armeabi-v7a" to Triple("armv7-linux-androideabi", "armv7a-linux-androideabi26-clang"),
-            "x86_64" to Triple("x86_64-linux-android", "x86_64-linux-android26-clang"),
-        ).forEach { (abi, targets) ->
-            val (rustTarget, clang) = targets
+            "arm64-v8a" to ("aarch64-linux-android" to "aarch64-linux-android26-clang"),
+            "armeabi-v7a" to ("armv7-linux-androideabi" to "armv7a-linux-androideabi26-clang"),
+            "x86_64" to ("x86_64-linux-android" to "x86_64-linux-android26-clang"),
+        ).forEach { (abi, pair) ->
+            val (rustTarget, clang) = pair
             exec {
                 workingDir = coreDir
                 commandLine("cargo", "build", "--release", "--target", rustTarget)
