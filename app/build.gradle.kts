@@ -150,6 +150,10 @@ tasks.register("cargoBuildCore") {
             exec {
                 workingDir = coreDir
                 commandLine("cargo", "build", "--release", "--target", rustTarget)
+                // ring (TLS) compila C propio: necesita el clang del NDK, no solo el linker.
+                val cc = toolchain.resolve(clang).absolutePath
+                environment("CC_$rustTarget", cc)
+                environment("AR_$rustTarget", toolchain.resolve("llvm-ar").absolutePath)
                 environment(
                     "CARGO_TARGET_${rustTarget.uppercase().replace('-', '_')}_LINKER",
                     toolchain.resolve(clang),
