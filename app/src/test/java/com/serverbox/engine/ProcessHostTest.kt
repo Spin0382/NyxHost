@@ -118,4 +118,27 @@ class ProcessHostTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `markStopped clears a server whose exit was never heard`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val store = ConsoleStore()
+            val host = ProcessHost(store, scope)
+            assertTrue(host.start(config("ghost"), command("sleep 30")))
+            val pid = store.snapshot("ghost").firstNotNullOf { it.text.substringAfter("pid ", "").trimEnd(')').toIntOrNull() }
+            assertTrue(host.isRunning("ghost"))
+
+            // Lo mismo que hace pumpCommands cuando el pipe rechaza una escritura.
+            host.markStopped("ghost", pid)
+
+            assertFalse(host.isRunning("ghost"))
+            assertTrue(host.runningIds().isEmpty())
+            // Sin canal: el comando se descarta en silencio, sin mensaje de error falso.
+            host.sendCommand("ghost", "stop")
+            assertTrue(store.snapshot("ghost").none { it.text.contains("No se pudo enviar") })
+        } finally {
+            scope.cancel()
+        }
+    }
 }

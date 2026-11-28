@@ -102,10 +102,23 @@ class ProcessHost(
         }
     }
 
+    /** Drops a server that is gone, whichever way we found out. */
+    internal fun markStopped(id: String, pid: Int) {
+        synchronized(lock) {
+            if (processes[id] == pid) {
+                commands.remove(id)?.close()
+                processes.remove(id)
+                _running.value = _running.value - id
+            }
+        }
+    }
+
     private suspend fun pumpCommands(id: String, inbound: Channel<String>, pid: Int) {
         for (text in inbound) {
             try {
                 if (!Core.nativeWriteStdin(pid, text)) {
+                    // El pipe ya no está: el servidor murió sin que oyéramos su exit.
+                    markStopped(id, pid)
                     console.append(id, ConsoleLine("> No se pudo enviar: el servidor ya no escucha", isError = true))
                 } else {
                     console.append(id, ConsoleLine("> $text", isSystem = true))
@@ -123,13 +136,7 @@ class ProcessHost(
         }
 
         override fun onExit(pid: Int, code: Int) {
-            synchronized(lock) {
-                if (processes[id] == pid) {
-                    commands.remove(id)?.close()
-                    processes.remove(id)
-                    _running.value = _running.value - id
-                }
-            }
+            markStopped(id, pid)
             console.append(id, ConsoleLine("> Servidor detenido (código $code)", isSystem = true))
         }
     }

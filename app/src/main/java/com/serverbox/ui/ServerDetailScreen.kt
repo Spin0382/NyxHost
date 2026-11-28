@@ -9,6 +9,11 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -188,6 +194,9 @@ fun ServerDetailScreen(
                 )
             },
         ) { padding ->
+            // Con el teclado abierto la cabecera e info se comen el alto y la consola
+            // quedaba en dos líneas: al escribir un comando se pliegan y la consola crece.
+            var typing by rememberSaveable { mutableStateOf(false) }
             Column(
                 modifier = Modifier
                     .padding(padding)
@@ -195,27 +204,35 @@ fun ServerDetailScreen(
                     .imePadding()
                     .padding(horizontal = 12.dp),
             ) {
-                ServerHero(
-                    config = config,
-                    isRunning = isRunning,
-                    canDownload = needsDownload,
-                    downloadEnabled = !isInstalling,
-                    onToggle = { if (isRunning) vm.stop(id) else vm.start(id) },
-                    onDownload = { vm.downloadServer(id) },
-                    onOpenMods = { onOpenMods(id) },
-                    onDelete = { showDelete = true },
-                )
+                AnimatedVisibility(
+                    visible = !typing,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Column {
+                        ServerHero(
+                            config = config,
+                            isRunning = isRunning,
+                            canDownload = needsDownload,
+                            downloadEnabled = !isInstalling,
+                            onToggle = { if (isRunning) vm.stop(id) else vm.start(id) },
+                            onDownload = { vm.downloadServer(id) },
+                            onOpenMods = { onOpenMods(id) },
+                            onDelete = { showDelete = true },
+                        )
 
-                Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(12.dp))
 
-                InfoCard(
-                    software = if (config.type == GameType.MINECRAFT) config.flavor.label else "Terraria",
-                    port = config.port,
-                    size = if (dirSizeLabel.isEmpty()) "…" else dirSizeLabel,
-                    extra = if (config.type == GameType.MINECRAFT) "${config.memoryMb} MB RAM" else "",
-                )
+                        InfoCard(
+                            software = if (config.type == GameType.MINECRAFT) config.flavor.label else "Terraria",
+                            port = config.port,
+                            size = if (dirSizeLabel.isEmpty()) "…" else dirSizeLabel,
+                            extra = if (config.type == GameType.MINECRAFT) "${config.memoryMb} MB RAM" else "",
+                        )
 
-                Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
 
                 if (isInstalling) {
                     InstallSection(vm = vm, onRetry = { vm.downloadServer(id) })
@@ -231,6 +248,7 @@ fun ServerDetailScreen(
                     CommandBar(
                         enabled = isRunning,
                         onSend = { command -> vm.sendCommand(id, command) },
+                        onTyping = { typing = it },
                     )
                     Spacer(Modifier.height(12.dp))
                 }
@@ -690,7 +708,7 @@ private fun ConsoleView(
 }
 
 @Composable
-private fun CommandBar(enabled: Boolean, onSend: (String) -> Unit) {
+private fun CommandBar(enabled: Boolean, onSend: (String) -> Unit, onTyping: (Boolean) -> Unit = {}) {
     var text by rememberSaveable { mutableStateOf("") }
     val submit = {
         if (text.isNotBlank()) {
@@ -708,7 +726,9 @@ private fun CommandBar(enabled: Boolean, onSend: (String) -> Unit) {
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .onFocusChanged { onTyping(it.isFocused) },
             singleLine = true,
             enabled = enabled,
             placeholder = { Text(if (enabled) "Comando…" else "Servidor detenido") },

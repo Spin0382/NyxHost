@@ -259,8 +259,10 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeStart<'local>(
                     if SHUTTING_DOWN.load(Ordering::Relaxed) {
                         break;
                     }
+                    // One failed callback (a Java exception, a full ref table) used to kill
+                    // this thread, and then no console line or exit ever reached the app again.
                     if call_on_lines(&mut env, &lines_listener, is_error, batch).is_err() {
-                        break;
+                        let _ = env.exception_clear();
                     }
                 }
             })
@@ -278,8 +280,10 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeStart<'local>(
                     if SHUTTING_DOWN.load(Ordering::Relaxed) {
                         break;
                     }
+                    // Same as the lines thread: a single failure must not silence exits
+                    // for good, because the UI would keep showing the server as running.
                     if call_on_exit(&mut env, &listener, pid, code).is_err() {
-                        break;
+                        let _ = env.exception_clear();
                     }
                 }
             })
