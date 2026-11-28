@@ -20,6 +20,7 @@ pub mod model;
 pub mod repo;
 pub mod http;
 pub mod deb;
+pub mod playit;
 
 use repo::Repository;
 
@@ -639,6 +640,35 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeDebExtract<'local>(
         }
     })
     .unwrap_or(-1)
+}
+
+// --- playit JNI --------------------------------------------------------------
+
+/// Returns the tunnel address or `null` (no exception) when there is none yet.
+///
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativePlayitAddress<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+) -> jni::sys::jstring {
+    let outcome = catch_unwind_jni(&mut env, |env| {
+        let raw: String = env.get_string(&raw)?.into();
+        Ok(playit::address(&raw))
+    });
+    match outcome {
+        Some(Some(found)) => match env.new_string(found) {
+            Ok(found) => found.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Some(None) => std::ptr::null_mut(),
+        None => {
+            fail_without_jni(&mut env);
+            std::ptr::null_mut()
+        }
+    }
 }
 
 // --- tests -------------------------------------------------------------------

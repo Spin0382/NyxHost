@@ -50,6 +50,11 @@ object Core {
 
     external fun nativeDebExtract(debPath: String, prefixPath: String): Long
 
+    // --- túnel ---
+
+    /** Dirección pública en la salida de `playit-cli status`, o null si aún no hay. */
+    external fun nativePlayitAddress(raw: String): String?
+
     external fun nativeHttpDownload(
         url: String,
         destPath: String,
