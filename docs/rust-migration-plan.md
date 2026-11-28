@@ -139,15 +139,19 @@ ganancia. Sus tests siguen verdes sin cambios.
 Tests: kernel con servidor HTTP local (resume con 206, hash, truncado, skip de red),
 `HttpTest` (2) contra la fachada, 19 Rust + 80 JVM.
 
-**Fase 4 — runtimes (1 sesión)**
-`TermuxRepo.kt` (parseo del índice `Packages`, espejos), `DebExtractor.kt`
-(`ar` + `tar` + `xz2` con liblzma estático — o `lzma-rs` puro si se prefiere sin C),
-`RuntimeInstaller.kt` (instalación atómica via `.incomplete`), `TerrariaInstaller.kt`
-(`zip`), `Elf.kt` → `aptArch` desaparece por `std::env::consts::ARCH`, pero el archivo no
-se elimina entero: `playitArch` lo sigue necesitando `PlayitManager` (fase 6) y
-`machine()`/`is64Bit` validan los ELF descargados (cubre el caso de un prefix arm64
-restaurado en un dispositivo armv7 que el doc de Elf.kt describe).
-Tests: `RuntimeTest` (21 tests, el más gordo).
+**Fase 4 — runtimes (corte: solo la extracción de .deb)**
+`DebExtractor.kt` → `native/serverbox-core/src/deb.rs`: `ar` a mano, `tar` crate,
+`xz2` (liblzma estático) y `flate2`. Mapea `data/data/com.termux/files/` al prefix,
+repunta los symlinks absolutos de Termux, reemplaza symlinks colgantes en vez de
+fallar, y descarta cualquier entrada que escape del prefix. `DebExtractor.kt` queda
+en 4 líneas; `org.tukaani:xz` pasa a `testImplementation` (los tests siguen
+construyendo .deb reales).
+**Se quedan en Kotlin**: `TermuxRepo` (parseo del índice apt, sin IO propio),
+`TerrariaInstaller` (`java.util.zip` del stdlib, una vez por instalación, sin
+dependencia que quitar), `RuntimeInstaller` (orquesta progreso, `.incomplete` y
+chmod) y `Elf.kt` (lo necesitan `PlayitManager` y la validación de ELF descargados).
+Tests: 3 nuevos en Rust (extracción, symlink colgante, traversal); el de `resolve`
+se mudó de Kotlin a Rust.
 
 **Fase 5 — motor (hecha: procesos; Engines/JvmLocator se quedan en Kotlin)**
 `Engines.kt` (eula/properties/toml idempotentes, `LaunchSpec`),
