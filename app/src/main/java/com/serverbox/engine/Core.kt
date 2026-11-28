@@ -36,4 +36,22 @@ object Core {
     external fun nativeRepoStageSave(handle: Long, configJson: String)
     external fun nativeRepoFlush(handle: Long)
     external fun nativeRepoDelete(handle: Long, id: String)
+
+    // --- red y descargas ---
+
+    /** Progreso fino de descarga; se invoca en el hilo que inició la descarga. */
+    fun interface Progress {
+        fun onProgress(fraction: Float)
+    }
+
+    external fun nativeHttpGet(url: String): String
+    external fun nativeHttpGetBytes(url: String): ByteArray
+    external fun nativeHttpDownload(
+        url: String,
+        destPath: String,
+        expectedHash: String,
+        algorithm: String,
+        expectedSize: Long,
+        progress: Progress,
+    )
 }

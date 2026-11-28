@@ -20,3 +20,6 @@ keystore.properties
 .hero-*.png
 backups/
 native/target/
+
+# Rust
+native/serverbox-core/target/

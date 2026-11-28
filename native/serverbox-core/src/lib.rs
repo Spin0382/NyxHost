@@ -18,6 +18,7 @@ use std::time::Duration;
 
 pub mod model;
 pub mod repo;
+pub mod http;
 
 use repo::Repository;
 
@@ -507,6 +508,90 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoDelete<'local>(
         };
         if let Err(e) = repository.lock().unwrap_or_else(PoisonError::into_inner).delete(&id) {
             throw(env, &e)?;
+        }
+        Ok(())
+    });
+}
+
+// --- http JNI ----------------------------------------------------------------
+
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpGet<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    url: JString<'local>,
+) -> JString<'local> {
+    let body = catch_unwind_jni(&mut env, |env| {
+        let url: String = env.get_string(&url)?.into();
+        match http::get_text(&url) {
+            Ok(body) => Ok(body),
+            Err(err) => {
+                throw(env, &err)?;
+                Ok(String::new())
+            }
+        }
+    })
+    .unwrap_or_default();
+    env.new_string(body).expect("http body")
+}
+
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpGetBytes<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    url: JString<'local>,
+) -> jni::sys::jbyteArray {
+    let bytes = catch_unwind_jni(&mut env, |env| {
+        let url: String = env.get_string(&url)?.into();
+        match http::get_bytes(&url) {
+            Ok(bytes) => Ok(bytes),
+            Err(err) => {
+                throw(env, &err)?;
+                Ok(Vec::new())
+            }
+        }
+    })
+    .unwrap_or_default();
+    match env.byte_array_from_slice(&bytes) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpDownload<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    url: JString<'local>,
+    dest: JString<'local>,
+    expected_hash: JString<'local>,
+    algorithm: JString<'local>,
+    expected_size: i64,
+    listener: JObject<'local>,
+) {
+    catch_unwind_jni(&mut env, |env| {
+        let url: String = env.get_string(&url)?.into();
+        let dest: String = env.get_string(&dest)?.into();
+        let expected_hash: String = env.get_string(&expected_hash)?.into();
+        let algorithm: String = env.get_string(&algorithm)?.into();
+        let result = http::download(
+            &url,
+            Path::new(&dest),
+            &expected_hash,
+            &algorithm,
+            expected_size,
+            &mut |fraction| {
+                let _ = env.call_method(&listener, "onProgress", "(F)V", &[JValue::Float(fraction)]);
+            },
+        );
+        if let Err(err) = result {
+            throw(env, &err)?;
         }
         Ok(())
     });

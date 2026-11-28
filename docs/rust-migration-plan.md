@@ -126,16 +126,18 @@ el código Kotlin actual (modo dual). Nada visible cambia; ya hay `.so` cargando
 `data/AddonFiles.kt`, `ui/Formatting.kt` (la parte no-Compose).
 Tests: `ServerRepositoryTest`, `ConsoleStoreTest` → `#[cfg(test)]`.
 
-**Fase 3 — red y descargas (1-2 sesiones)**
-`Http.kt` → `reqwest` **rustls** (evita OpenSSL en NDK), mismos timeouts (20 s/120 s),
-User-Agent `NyxHost/0.1`, reintentos (hoy `withRetry` hace 2 intentos: 1 reintento con
-250 ms), `Range`/resume y progreso por porcentaje. No hay límite global de bytes en el
-código actual: lo que existe es validación de `expectedSize` y de `Content-Range` cuando
-el llamador los pasa; la paridad debe replicar eso.
-`McDownloaders.kt` (8 sabores, sha256/sha1 con `sha2`/`sha1`), `Modrinth.kt`,
-`ModpackInstaller.kt` (`zip` + concurrencia con `futures::buffer_unordered`),
-`Modrinth.kt` icons → Rust devuelve bytes, Kotlin decodifica.
-Tests: `HttpTest`, `McDownloadersTest`, `ModrinthTest`, `ModpackInstallerTest`.
+**Fase 3 — red y descargas (hecha, con corte)**
+`Http.kt` → kernel Rust (`native/serverbox-core/src/http.rs`, `ureq` + rustls +
+webpki-roots, sin OpenSSL): mismos timeouts (20 s/120 s), User-Agent `NyxHost/0.1`,
+reintento de `get`/`getBytes` (2 intentos, 250 ms, solo 5xx/429), `Range`/resume,
+validación de `Content-Range`, `expectedSize` y hash (SHA-256/SHA-1/SHA-512/MD5), y
+progreso por porcentaje entero. `Http.kt` queda en 40 líneas de fachada JNI.
+**Los catálogos no se mueven** (`McDownloaders`, `Modrinth`, `ModpackInstaller`,
+`ModrinthIcons`): son parseo de JSON y construcción de URLs sobre los bytes que ya
+devuelve Rust, sin IO propio; moverlos es paridad con el riesgo nº1 del plan y sin
+ganancia. Sus tests siguen verdes sin cambios.
+Tests: kernel con servidor HTTP local (resume con 206, hash, truncado, skip de red),
+`HttpTest` (2) contra la fachada, 19 Rust + 80 JVM.
 
 **Fase 4 — runtimes (1 sesión)**
 `TermuxRepo.kt` (parseo del índice `Packages`, espejos), `DebExtractor.kt`
@@ -147,7 +149,7 @@ se elimina entero: `playitArch` lo sigue necesitando `PlayitManager` (fase 6) y
 restaurado en un dispositivo armv7 que el doc de Elf.kt describe).
 Tests: `RuntimeTest` (21 tests, el más gordo).
 
-**Fase 5 — motor (1 sesión, el premio gordo)**
+**Fase 5 — motor (hecha: procesos; Engines/JvmLocator se quedan en Kotlin)**
 `Engines.kt` (eula/properties/toml idempotentes, `LaunchSpec`),
 `JvmLocator.kt`, y `ProcessHost`+`ProcessTree` **rediseñados**:
 `Command::pre_exec(setsid)` → grupo de proceso; parada = `killpg(SIGTERM)`, espera 5 s,

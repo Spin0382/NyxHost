@@ -36,12 +36,4 @@ class HttpTest {
         }
         assertTrue(result.isFailure)
     }
-
-    @Test
-    fun `parses content-range so a resumed download cannot append garbage`() {
-        assertEquals(Triple(100L, 199L, 500L), Http.parseContentRange("bytes 100-199/500"))
-        assertEquals(Triple(0L, 9L, 0L), Http.parseContentRange("bytes 0-9/*"))
-        assertEquals(null, Http.parseContentRange("bytes */500"))
-        assertEquals(null, Http.parseContentRange("bytes 200-100/500"))
-    }
 }
