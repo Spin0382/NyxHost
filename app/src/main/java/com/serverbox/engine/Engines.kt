@@ -135,16 +135,22 @@ object Engines {
         if (!File(java).canExecute()) File(java).setExecutable(true)
         val mem = config.memoryMb.coerceIn(256, 8192)
 
+        val env = runtimeEnv(File(java))
+        // Sin -XX:+UseG1GC: los JVM de 32 bits (armv7) lo rechazan y el servidor muere
+        // con "Option -XX:+UseG1GC not supported"; el JVM elige su recolector.
+        // -Djava.io.tmpdir: el JDK de Termux trae java.io.tmpdir compilado apuntando a
+        // /data/data/com.termux/files/usr/tmp, que aquí no existe (JNA/oshi fallaban).
+        val jvmArgs = listOfNotNull(
+            "-Xms${mem}M",
+            "-Xmx${mem}M",
+            env["TMPDIR"]?.let { "-Djava.io.tmpdir=$it" },
+        )
         val runSh = File(dir, "run.sh")
         if (runSh.isFile) { // Forge / NeoForge generan run.sh
             return LaunchSpec(
                 command = listOf("/system/bin/sh", "run.sh"),
                 workDir = dir,
-                env = runtimeEnv(File(java)) +
-                    // Sin -XX:+UseG1GC: los JVM de 32 bits (armv7) lo rechazan y el
-                    // servidor muere con "Option -XX:+UseG1GC not supported". El JVM
-                    // elige su recolector por defecto.
-                    mapOf("JAVA_TOOL_OPTIONS" to "-Xms${mem}M -Xmx${mem}M"),
+                env = env + mapOf("JAVA_TOOL_OPTIONS" to jvmArgs.joinToString(" ")),
             )
         }
 
@@ -157,13 +163,14 @@ object Engines {
                 java,
                 "-Xms${mem}M",
                 "-Xmx${mem}M",
+            ) + listOfNotNull(env["TMPDIR"]?.let { "-Djava.io.tmpdir=$it" }) + listOf(
                 "-Dfile.encoding=UTF-8",
                 "-jar",
                 jar,
                 "nogui",
             ),
             workDir = dir,
-            env = runtimeEnv(File(java)),
+            env = env,
         )
     }
 

@@ -40,6 +40,20 @@ class EnginesTest {
     }
 
     @Test
+    fun `minecraft passes a writable java io tmpdir from the prefix`() {
+        val bin = File(tmp.root, "usr/bin").apply { mkdirs() }
+        val java = File(bin, "java").apply { writeText("#!/bin/sh") }
+        File(tmp.root, Engines.MINECRAFT_JAR).writeText("stub")
+
+        val spec = Engines.build(mcConfig(), tmp.root, javaPath = java.absolutePath)
+
+        // El JDK de Termux apunta java.io.tmpdir a su propio prefix, que aquí no existe.
+        val expected = "-Djava.io.tmpdir=${File(tmp.root, "usr/tmp").absolutePath}"
+        assertTrue(spec.command.contains(expected))
+        assertTrue(File(tmp.root, "usr/tmp").isDirectory)
+    }
+
+    @Test
     fun `minecraft without jvm throws actionable error`() {
         File(tmp.root, Engines.MINECRAFT_JAR).writeText("stub")
         try {
