@@ -62,23 +62,30 @@ pub fn spawn_process(
     });
     PROCS.lock().unwrap().insert(pid, proc.clone());
 
+    let mut pumps = Vec::new();
     for (stream, is_error) in [
         (child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), false),
         (child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>), true),
     ] {
         let reader = BufReader::new(stream.expect("stream piped"));
         let lines = lines.clone();
-        thread::Builder::new()
-            .name(format!("serverbox-pump-{pid}"))
-            .spawn(move || pump_lines(reader, is_error, lines))
-            .expect("spawn pumper");
+        pumps.push(
+            thread::Builder::new()
+                .name(format!("serverbox-pump-{pid}"))
+                .spawn(move || pump_lines(reader, is_error, lines))
+                .expect("spawn pumper"),
+        );
     }
 
     // Reaper: exactly one blocking waitpid per process; everyone else waits on the condvar.
+    // It joins the pumpers first, so every line precedes the exit notification.
     thread::Builder::new()
         .name(format!("serverbox-reap-{pid}"))
         .spawn(move || {
             let code = waitpid_blocking(pid);
+            for handle in pumps {
+                let _ = handle.join();
+            }
             let entry = PROCS.lock().unwrap().remove(&pid);
             if let Some(proc) = entry {
                 *proc.reaped.lock().unwrap() = Some(code);
