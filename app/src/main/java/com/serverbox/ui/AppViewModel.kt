@@ -88,13 +88,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Persists edited settings and pushes them to server.properties / serverconfig.txt / pumpkin.toml. */
     fun updateServer(config: ServerConfig) {
-        // El cache y el StateFlow se actualizan aqui mismo; el indice se escribe en IO. Si no,
-        // el click de "Guardar" pagaria en el hilo de UI el copia-escribe-renombra del indice.
+        // Cache and StateFlow update here; the index is written on IO, so tapping "Guardar"
+        // does not pay for the copy-write-rename on the UI thread.
         repo.stageSave(config)
         refresh()
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { repo.flush() }
+            // Settings on disk and the index must not disagree: a failed save stops here.
+            val saved = runCatching { repo.flush() }
                 .onFailure { report(config.id, "No se pudieron guardar los ajustes: ${it.message}") }
+            if (saved.isFailure) return@launch
             runCatching { Engines.applySettings(config, repo.rootDirFor(config.id)) }
                 .onFailure { report(config.id, "No se pudieron escribir los ajustes: ${it.message}") }
         }
@@ -178,8 +180,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** True when the game server files for [id] are already on disk (any flavor). */
     fun isServerInstalled(id: String): Boolean {
         val config = find(id) ?: return false
-        // Sondeo de solo lectura: `rootDirFor` creaba el directorio, y esto se ejecuta en la
-        // primera composición de la ficha antes de refrescarlo desde IO.
+        // Read-only probe: `rootDirFor` created the directory, and this runs on the first
+        // composition of the card, before the IO refresh.
         val dir = repo.dirPathFor(id)
         return when {
             config.type == GameType.TERRARIA ->
@@ -311,11 +313,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         revision.value += 1
     }
 
-    /** Copia un documento SAF con el fd del core: los bytes no pasan por un buffer de Java. */
+    /** Copies a SAF document through the core fd: bytes never touch a Java buffer. */
     private fun copyPicked(uri: Uri, dest: File) {
         val descriptor = app.contentResolver.openFileDescriptor(uri, "r")
             ?: throw IllegalStateException("No se pudo abrir el archivo")
-        // detachFd() cede la propiedad: el core cierra el descriptor aunque la copia falle.
+        // detachFd() hands over ownership: the core closes the descriptor even if the copy fails.
         Core.nativeImportFd(descriptor.detachFd(), dest.absolutePath)
     }
 

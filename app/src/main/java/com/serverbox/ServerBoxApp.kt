@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.serverbox.data.ConsoleStore
 import com.serverbox.data.ServerRepository
+import com.serverbox.engine.OrphanTracker
 import com.serverbox.engine.ProcessHost
 import com.serverbox.runtime.RuntimeInstaller
 import com.serverbox.runtime.TerrariaInstaller
@@ -37,12 +38,14 @@ class ServerBoxApp : Application() {
         processHost = ProcessHost(
             console,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            // Startup is the only moment where a leftover server can be killed without racing a start.
+            OrphanTracker(File(filesDir, "run.pids")).also { it.reap() },
         )
         runtimeInstaller = RuntimeInstaller(File(filesDir, "prefix"), File(filesDir, "cache"))
         terrariaInstaller = TerrariaInstaller(File(filesDir, "cache"))
         playit = PlayitManager(File(filesDir, "playit"), console)
 
-        // El indice se lee en IO durante el arranque en lugar de en el primer frame.
+        // The index is read on IO during startup rather than on the first frame.
         startupScope.launch(Dispatchers.IO) { repository.preload() }
     }
 

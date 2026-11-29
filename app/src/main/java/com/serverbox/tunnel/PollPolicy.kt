@@ -1,9 +1,9 @@
 package com.serverbox.tunnel
 
 /**
- * Cada cuánto se sondea `playit-cli status`. El daemon ya imprime sus transiciones, así que
- * el sondeo es una red de seguridad: rápido mientras algo se descubre y relajado cuando el
- * túnel ya tiene dirección, para no lanzar procesos extra.
+ * How often `playit-cli status` is polled. The daemon prints its own transitions, so this
+ * probe is a safety net: fast while something is still being discovered, relaxed once the
+ * tunnel has an address, to keep forked CLI processes down.
  */
 internal object PollPolicy {
     const val FAST_MS = 5_000L

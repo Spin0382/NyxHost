@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 class ProcessHost(
     private val console: ConsoleStore,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val orphans: OrphanTracker? = null,
 ) {
 
     private val _running = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -60,6 +61,7 @@ class ProcessHost(
             }
 
             processes[config.id] = pid
+            orphans?.record(pid)
             _running.value = _running.value + (config.id to true)
             console.append(
                 config.id,
@@ -107,13 +109,14 @@ class ProcessHost(
                 _running.value = _running.value - id
             }
         }
+        orphans?.forget(pid)
     }
 
     private suspend fun pumpCommands(id: String, inbound: Channel<String>, pid: Int) {
         for (text in inbound) {
             try {
                 if (!Core.nativeWriteStdin(pid, text)) {
-                    // El pipe ya no está: el servidor murió sin que oyéramos su exit.
+                    // The pipe is gone: the server died before its exit reached us.
                     markStopped(id, pid)
                     console.append(id, ConsoleLine("> No se pudo enviar: el servidor ya no escucha", isError = true))
                 } else {

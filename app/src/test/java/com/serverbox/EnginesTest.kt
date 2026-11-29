@@ -47,7 +47,7 @@ class EnginesTest {
 
         val spec = Engines.build(mcConfig(), tmp.root, javaPath = java.absolutePath)
 
-        // El JDK de Termux apunta java.io.tmpdir a su propio prefix, que aquí no existe.
+        // The Termux JDK points java.io.tmpdir at its own prefix, which does not exist here.
         val expected = "-Djava.io.tmpdir=${File(tmp.root, "usr/tmp").absolutePath}"
         assertTrue(spec.command.contains(expected))
         assertTrue(File(tmp.root, "usr/tmp").isDirectory)
@@ -80,7 +80,7 @@ class EnginesTest {
         assertEquals("-jar", cmd[cmd.indexOf("-jar")])
         assertEquals(Engines.MINECRAFT_JAR, cmd[cmd.indexOf("-jar") + 1])
         assertEquals("nogui", cmd.last())
-        // Los JVM de 32 bits abortan con -XX:+UseG1GC; no se fuerza ningún recolector.
+        // 32-bit JVMs abort on -XX:+UseG1GC, so no collector is forced.
         assertFalse(cmd.any { it.startsWith("-XX:") })
         assertEquals(tmp.root, spec.workDir)
     }

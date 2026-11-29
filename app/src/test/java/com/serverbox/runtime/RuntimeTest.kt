@@ -419,9 +419,9 @@ class DebExtractorTest {
         octal(data.size, 11).copyInto(header, destinationOffset = 124)
         header[156] = type.code.toByte()
         link.toByteArray().copyInto(header, destinationOffset = 157, endIndex = minOf(256, link.length))
-        // Magia GNU ("ustar  \u0000"): los tipos L/K que usan los .deb solo existen ahí.
+        // GNU magic ("ustar  \u0000"): the L/K types .deb files use only exist there.
         "ustar  \u0000".toByteArray().copyInto(header, destinationOffset = 257)
-        // cksum: suma de los bytes de la cabecera con el campo tomado como espacios.
+        // cksum: sum of the header bytes with the field itself taken as spaces.
         for (i in 148 until 156) header[i] = ' '.code.toByte()
         val sum = header.sumOf { it.toInt() and 0xff }
         (sum.toString(8).padStart(6, '0').toByteArray() + byteArrayOf(0, 32))

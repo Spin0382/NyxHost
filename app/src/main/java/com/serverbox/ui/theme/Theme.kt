@@ -19,23 +19,23 @@ import androidx.compose.ui.unit.sp
 import com.serverbox.R
 
 /**
- * "Nyx" (noche): canvas ciruela casi negro, superficies lavanda muy oscurecida y acento
- * orquidea saturado. El menta de la marca original no se pierde: pasa a `tertiary` y sigue
- * significando "en linea / sistema", que es lo que importaba visualmente.
+ * "Nyx" (night): near-black plum canvas, heavily darkened lavender surfaces and a saturated
+ * orchid accent. The original brand mint is not lost: it moves to `tertiary` and keeps
+ * meaning "online / system", which is what mattered visually.
  *
- * Se eligio el matiz en OKLCH (312°) comparando a ojo tres candidatos y descartando el
- * violeta azulado: su tono y croma son los del esquema baseline de Material 3 (#D0BCFF),
- * que es el color que delata un tema generado sin decision detras.
+ * The hue was picked in OKLCH (312°) by eye over three candidates, discarding the blue
+ * violet: its hue and chroma are those of the Material 3 baseline scheme (#D0BCFF), the
+ * colour that gives away a theme generated without a decision behind it.
  *
- * Los 30 roles del esquema Material 3 están definidos explícitamente. No se heredan los
- * valores por defecto de `darkColorScheme()` porque son de la paleta púrpura baseline:
- * cualquier componente que consuma `surfaceContainer`, `outlineVariant`, `tertiary` o
- * `inverse*` acababa pintando en violeta sobre el negro menta de la app.
+ * All 30 Material 3 roles are set explicitly. The `darkColorScheme()` defaults are not
+ * inherited because they come from the baseline purple palette: any component reading
+ * `surfaceContainer`, `outlineVariant`, `tertiary` or `inverse*` ended up painting violet
+ * over the app's mint-on-black.
  *
- * La paleta es tonal: se generó en OKLCH sobre el matiz del verde de marca (147.5°) y los
- * roles de superficie usan su variante de muy bajo croma. Los números de tono siguen las
- * convenciones de Material 3 en modo oscuro (primary 80, container 30, onContainer 90) con
- * `background` en tono 0 para mantener el canvas negro deliberado.
+ * The palette is tonal: generated in OKLCH over the brand green hue (147.5°), and surface
+ * roles use its very low chroma variant. Tone numbers follow Material 3 dark conventions
+ * (primary 80, container 30, onContainer 90) with `background` at tone 0 to keep the
+ * deliberate black canvas.
  */
 private val ServerBoxColors = darkColorScheme(
     primary                  = Color(0xFFCB8CF1),
@@ -83,8 +83,8 @@ private val ServerBoxColors = darkColorScheme(
 )
 
 /**
- * Radios por rol de componente. Antes cada pantalla declaraba el suyo (20, 22 y 24 dp para
- * la misma tarjeta, y 14 dp repetido 20 veces), así que el radio dependía de la pantalla.
+ * Corner radii per component role. Each screen used to declare its own (20, 22 and 24 dp for
+ * the same card, 14 dp repeated 20 times), so the radius depended on the screen.
  */
 private val ServerBoxShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
@@ -95,22 +95,22 @@ private val ServerBoxShapes = Shapes(
 )
 
 /**
- * Escala Material 3 con los pesos de la spec: 400 en display/headline/body, 500 en
- * title/label. La UI fijaba un `fontWeight` explícito en ~68 llamadas por encima de la
- * escala (57 de ellos Bold), así que el peso había dejado de señalar jerarquía: todo pesaba
- * igual. Las llamadas ya no tienen que tocar el peso, solo elegir el rol.
+ * Material 3 scale with the weights from the spec: 400 on display/headline/body, 500 on
+ * title/label. The UI used to set an explicit `fontWeight` in ~68 calls over the scale
+ * (57 of them Bold), so weight had stopped signalling hierarchy: everything weighed the
+ * same. Calls no longer touch the weight, they just pick the role.
  */
 /**
- * Google Sans en lugar de la SansSerif del sistema: es la que se lleva bien con la curva
- * cerrada de los contenedores. Solo se empaquetan Regular y Medium, que son los dos pesos
- * que usa la escala; la familia esta bajo SIL OFL (ver app/licenses).
+ * Google Sans instead of the system SansSerif: it sits well with the closed corner curve of
+ * the containers. Only Regular and Medium ship, the two weights the scale uses; the family
+ * is under SIL OFL (see app/licenses).
  */
 private val GoogleSans = FontFamily(
     Font(R.font.google_sans_regular, FontWeight.Normal),
     Font(R.font.google_sans_medium, FontWeight.Medium),
 )
 
-/** Monoespacada de Google para la consola: el resto de la UI no es monoespacada y se nota. */
+/** Google monospace for the console: the rest of the UI is not monospace, and it shows. */
 val GoogleSansCode = FontFamily(Font(R.font.google_sans_code_regular))
 
 private fun style(
@@ -148,8 +148,8 @@ private val ServerBoxTypography = Typography(
 )
 
 /**
- * Forma de botón/chip totalmente redondeada (el rol `full` de Material 3, que `Shapes` no
- * expone como propiedad). Cada pantalla tenía su propia copia de esta constante.
+ * Fully rounded button/chip shape (Material 3's `full` role, which `Shapes` does not expose).
+ * Every screen used to keep its own copy of this constant.
  */
 val PillShape = RoundedCornerShape(50)
 
@@ -160,8 +160,8 @@ fun ServerBoxTheme(content: @Composable () -> Unit) {
         shapes = ServerBoxShapes,
         typography = ServerBoxTypography,
     ) {
-        // Material3 no provee un content color por defecto, así que un Text suelto fuera de
-        // una Surface heredaría el negro de Compose y desaparecería sobre el canvas negro.
+        // Material3 ships no default content colour, so a bare Text outside a Surface would
+        // inherit Compose's black and vanish on the black canvas.
         CompositionLocalProvider(
             LocalContentColor provides ServerBoxColors.onBackground,
             content = content,

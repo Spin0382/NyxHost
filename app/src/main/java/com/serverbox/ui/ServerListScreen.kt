@@ -89,12 +89,12 @@ fun ServerListScreen(
 
     val anyRunning = running.values.any { it }
 
-    // El halo va debajo del Scaffold y este se deja transparente: es lo que da los tres
-    // planos (luz / tarjetas / paneles internos) en lugar de una superficie plana.
+    // The glow sits under the Scaffold and the Scaffold stays transparent: that is what gives
+    // the three planes (light / cards / inner panels) instead of one flat surface.
     Box(modifier = Modifier.fillMaxSize().ambientGlow(anyRunning)) {
         Scaffold(
-            // Con el wizard abierto la lista sigue compuesta debajo. Sin esto, TalkBack saca al
-            // usuario del flujo modal para leer tarjetas que no se ven.
+            // With the wizard open the list stays composed underneath. Without this, TalkBack
+            // pulls the user out of the modal flow to read cards that are not visible.
             modifier = Modifier.semantics { if (showCreate) invisibleToUser() },
             containerColor = Color.Transparent,
             topBar = {
@@ -279,9 +279,9 @@ private fun ServerCard(
                     enabled = !isPreparing,
                     shape = PillShape,
                     colors = ButtonDefaults.buttonColors(
-                        // Igual que en el detalle: arrancar es la accion principal y va en
-                        // primario. Era una pastilla gris con borde, mas discreta que los
-                        // iconos secundarios que tiene al lado.
+                        // As on the detail screen: starting is the main action, so it gets
+                        // primary. It used to be a grey pill with a border, quieter than the
+                        // secondary icons next to it.
                         containerColor = if (isRunning) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primary,
                         contentColor = if (isRunning) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimary,
                     ),

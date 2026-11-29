@@ -8,9 +8,9 @@ plugins {
     id("androidx.baselineprofile")
 }
 
-// La firma propia se toma de keystore.properties (ignorado por git). Mientras no exista
-// o no tenga contraseña/alias, debug y release usan la debug keystore: así los APKs de
-// prueba comparten firma con el de desarrollo instalado y no hay que desinstalar nada.
+// The app's own signature comes from keystore.properties (git-ignored). While it is absent
+// or lacks a password/alias, debug and release use the debug keystore, so test APKs share
+// the signature of the installed dev build and nothing has to be uninstalled.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.isFile) keystorePropertiesFile.inputStream().use { load(it) }
@@ -82,9 +82,9 @@ android {
     }
 
     lint {
-        // targetSdk 28 es deliberado (exec de los runtimes Termux en el data dir,
-        // exactamente como Termux) y no publicamos en Play: el único check fatal
-        // que sobra es ese requisito de Play.
+        // targetSdk 28 is deliberate (Termux runtimes exec from the data dir, exactly like
+        // Termux) and the app is not on Play: that Play requirement is the only fatal check
+        // not worth having.
         disable += "ExpiredTargetSdkVersion"
     }
 
@@ -101,8 +101,8 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        // Metadatos de Kotlin (solo los usa kotlin-reflect, que no está) y de
-        // coroutines-debug (no está): nada de esto hace falta en runtime.
+        // Kotlin metadata (only read by kotlin-reflect, not a dependency) and
+        // coroutines-debug (not a dependency): none of it is needed at runtime.
         resources.excludes += "META-INF/*.kotlin_module"
         resources.excludes += "DebugProbesKt.bin"
     }
@@ -110,9 +110,9 @@ android {
 
 // --- core Rust (libserverbox_core) ------------------------------------------
 
-// El crate vive fuera del módulo y se compila con cargo. Para los tests JVM se
-// necesita la .so del host en java.library.path; para el APK, la de cada ABI en
-// jniLibs (requiere el NDK y los targets de rustup instalados).
+// The crate lives outside the module and is built with cargo. JVM tests need the host
+// .so on java.library.path; the APK needs one per ABI in jniLibs (requires the NDK and
+// the rustup targets).
 val coreDir = rootDir.resolve("native/serverbox-core")
 val coreTestLib = layout.buildDirectory.dir("core-test-lib")
 
@@ -134,8 +134,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("java.library.path", coreTestLib.get().asFile.absolutePath)
 }
 
-// Binarios por ABI para el APK. Sin NDK la tarea falla al invocarse; assemble no
-// depende de ella todavía (se llama a mano o se engancha cuando el NDK esté fijo).
+// Per-ABI binaries for the APK. Without the NDK the task fails when invoked; assemble does
+// not depend on it yet (run it by hand, or wire it once the NDK is pinned).
 tasks.register("cargoBuildCore") {
     doLast {
         val toolchain = android.ndkDirectory
@@ -185,10 +185,10 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
-    // Solo los tests construyen .deb sintéticos; la extracción vive en Rust.
+    // Only the tests build synthetic .deb files; extraction lives in Rust.
     testImplementation("org.tukaani:xz:1.9")
 
-    // Instala el baseline profile en el dispositivo tras cada actualización.
+    // Installs the baseline profile on the device after every update.
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     baselineProfile(project(":baselineprofile"))
 

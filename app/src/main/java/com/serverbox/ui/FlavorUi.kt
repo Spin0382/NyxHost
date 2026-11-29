@@ -28,7 +28,7 @@ import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
 import com.serverbox.model.ServerFlavor
 
-/** Logo oficial del software de servidor de Minecraft. */
+/** Official logo of the Minecraft server software. */
 @DrawableRes
 fun flavorLogoRes(flavor: ServerFlavor): Int = when (flavor) {
     ServerFlavor.PAPER -> R.drawable.ic_paper
@@ -41,13 +41,13 @@ fun flavorLogoRes(flavor: ServerFlavor): Int = when (flavor) {
     ServerFlavor.PUMPKIN -> R.drawable.ic_pumpkin
 }
 
-/** Logo a mostrar en la tarjeta de un servidor (flavor para MC, árbol para Terraria). */
+/** Logo for a server card (flavor for MC, tree for Terraria). */
 @DrawableRes
 fun serverLogoRes(config: ServerConfig): Int =
     if (config.type == GameType.MINECRAFT) flavorLogoRes(config.flavor)
     else R.drawable.ic_terraria
 
-/** Mosaico cuadrado con el logo, para listas y cabeceras. */
+/** Square logo tile for lists and headers. */
 @Composable
 fun LogoTile(
     @DrawableRes logoRes: Int,
@@ -74,7 +74,7 @@ fun LogoTile(
     }
 }
 
-/** Píldora de selección de software con su logo, al estilo AnvilMC. */
+/** Software picker pill with its logo. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FlavorChip(
@@ -85,8 +85,8 @@ fun FlavorChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        // El logo va dentro de label, no en leadingIcon: ese slot esta dimensionado para un
-        // icono de 18 dp y meterle un contenedor de 26 dp descuadraba el espaciado interno.
+        // The logo goes inside label, not in leadingIcon: that slot is sized for an
+        // 18 dp icon, and a 26 dp container inside it unbalanced the inner spacing.
         label = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(

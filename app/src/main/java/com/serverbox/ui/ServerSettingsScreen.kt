@@ -561,9 +561,9 @@ private fun SettingsField(
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                 errorContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             ),
-            // Material no asocia el Text de arriba al campo, y sin label interno el campo
-            // queda sin nombre para TalkBack. Se declara aqui en vez de dentro del borde para
-            // no duplicar el texto en pantalla.
+            // Material does not link the Text above to the field, and without an inner label
+            // the field has no name for TalkBack. Set here instead of inside the border so the
+            // text is not shown twice.
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics { contentDescription = label },

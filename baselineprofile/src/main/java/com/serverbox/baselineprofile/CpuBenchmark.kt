@@ -11,8 +11,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Coste de CPU y frames al navegar: abre la app una vez y desliza una pantalla larga sin pausa.
- * Escribe `CPU_MEDIA`, `FRAMES`, `JANK` y `VENTANA` en logcat con la etiqueta NyxBench.
+ * CPU and frame cost while navigating: opens the app once and swipes a long screen.
+ * Writes `CPU_MEDIA`, `FRAMES`, `JANK` and `VENTANA` to logcat under the NyxBench tag.
  */
 @RunWith(AndroidJUnit4::class)
 class CpuBenchmark {
@@ -26,8 +26,8 @@ class CpuBenchmark {
         device.executeShellCommand("am start -W -n $PACKAGE/.MainActivity")
         Thread.sleep(3_000)
 
-        // Sin servidores la app abre el asistente: se avanza hasta la lista de versiones, que es
-        // larga y desplazable, sin crear ni instalar nada.
+        // Without servers the app opens the wizard: walk to the version list, which is
+        // long and scrollable, without creating or installing anything.
         if (device.findObject(By.text("Omitir")) != null) {
             device.findObject(By.text("Minecraft"))?.click()
             device.findObject(By.text("Siguiente"))?.click()
@@ -35,7 +35,7 @@ class CpuBenchmark {
             device.findObject(By.text("Siguiente"))?.click()
             Thread.sleep(2_000)
         } else {
-            // Con servidores, el formulario de ajustes es la pantalla más larga.
+            // With servers present, the settings form is the longest screen.
             device.findObject(By.desc("Ajustes del servidor"))?.click()
             Thread.sleep(1_500)
         }
@@ -47,7 +47,7 @@ class CpuBenchmark {
         val ticksBefore = cpuTicks(pid)
         val startMs = SystemClock.elapsedRealtime()
 
-        // Deslizar sin pausa: cada gesto pinta ~20 frames y el proceso no se enfría.
+        // Swipe without pause: each gesture paints ~20 frames and the process stays warm.
         val deadline = startMs + SECONDS * 1_000
         while (SystemClock.elapsedRealtime() < deadline) {
             device.swipe(360, 1_300, 360, 400, 20)
@@ -76,12 +76,12 @@ class CpuBenchmark {
         Log.i(TAG, "VENTANA=${wallMs}ms")
     }
 
-    /** utime + stime del proceso, en ticks de reloj del sistema (HZ por segundo). */
+    /** utime + stime of the process, in system clock ticks (HZ per second). */
     private fun cpuTicks(pid: String): Long {
         val stat = device.executeShellCommand("cat /proc/$pid/stat").trim()
-        // El campo comm puede llevar espacios y paréntesis: se corta tras el último ')'.
+        // The comm field can hold spaces and parentheses: cut after the last ')'.
         val fields = stat.substringAfterLast(')').trim().split(" ")
-        // Tras el ')' el primer campo es state (índice 0), así que utime=11 y stime=12.
+        // After ')' the first field is state (index 0), so utime=11 and stime=12.
         return fields[11].toLong() + fields[12].toLong()
     }
 

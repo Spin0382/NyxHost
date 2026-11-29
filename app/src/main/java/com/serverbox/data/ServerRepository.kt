@@ -13,9 +13,9 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * Fachada del índice de servidores. El estado y el disco viven en el core Rust
- * (handle opaco): write-then-rename, `.bak`/`.corrupt` recovery y borrado seguro de
- * directorios. La UI sigue viendo los mismos [ServerConfig] de siempre vía JSON.
+ * Server index facade. State and disk live in the Rust core (opaque handle):
+ * write-then-rename, `.bak`/`.corrupt` recovery and symlink-safe directory deletion.
+ * The UI keeps seeing the same [ServerConfig] via JSON.
  */
 class ServerRepository(private val root: File) {
 
@@ -24,7 +24,7 @@ class ServerRepository(private val root: File) {
 
     fun list(): List<ServerConfig> = json.decodeFromString(Core.nativeRepoList(handle))
 
-    /** Lee el índice una vez para dejar caliente el cache del core en el arranque. */
+    /** Reads the index once so the core cache is warm at startup. */
     fun preload() {
         list()
     }
@@ -36,12 +36,12 @@ class ServerRepository(private val root: File) {
         flush()
     }
 
-    /** Aplica [config] solo al cache del core; el disco queda para [flush]. */
+    /** Applies [config] to the core cache only; disk is left to [flush]. */
     fun stageSave(config: ServerConfig) {
         Core.nativeRepoStageSave(handle, json.encodeToString(config))
     }
 
-    /** Lleva el cache actual al índice (write-then-rename + `.bak`). */
+    /** Persists the current cache (write-then-rename + `.bak`). */
     fun flush() {
         Core.nativeRepoFlush(handle)
     }
@@ -52,7 +52,7 @@ class ServerRepository(private val root: File) {
 
     fun rootDirFor(id: String): File = File(root, id).apply { mkdirs() }
 
-    /** Ruta sin crear el directorio: sondear si algo ya está instalado no debe escribir. */
+    /** Path without creating the directory: probing what is installed must not write. */
     fun dirPathFor(id: String): File = File(root, id)
 
     fun dirSizeBytes(id: String): Long = dirSize(File(root, id))

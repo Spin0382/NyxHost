@@ -889,8 +889,8 @@ internal fun RemoteIcon(url: String?, size: Dp) {
 }
 
 private fun Modifier.dashedBorder(color: Color, radius: Dp = 14.dp): Modifier = drawWithCache {
-    // El trazo y su PathEffect se construyen una vez por tamaño: en `drawBehind` se
-    // asignaban en cada pasada de dibujado. Mismo resultado, mismos píxeles.
+    // Stroke and PathEffect are built once per size: `drawBehind` reallocated them on every
+    // draw pass. Same output, same pixels.
     val stroke = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
     val corner = CornerRadius(radius.toPx())
     onDrawBehind {

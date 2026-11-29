@@ -150,7 +150,7 @@ fun ServerDetailScreen(
         dirSizeLabel = formatBytes(bytes)
     }
 
-    // Halo bajo el Scaffold: dos planos de luz que cambian de color con el servidor.
+    // Glow under the Scaffold: two planes of light that change colour with the server.
     Box(modifier = Modifier.fillMaxSize().ambientGlow(isRunning)) {
         Scaffold(
             containerColor = Color.Transparent,
@@ -196,8 +196,8 @@ fun ServerDetailScreen(
                 )
             },
         ) { padding ->
-            // Con el IME visible la cabecera se pliega y la consola se queda el alto. Se mira
-            // el IME y no el foco: "atrás" cierra el teclado sin quitar el foco.
+            // While the IME is visible the header folds and the console keeps the height.
+            // It follows the IME instead of focus: "back" closes the keyboard, not the focus.
             @OptIn(ExperimentalLayoutApi::class)
             val typing = WindowInsets.isImeVisible
             Column(

@@ -95,8 +95,8 @@ private fun InstallProgressContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Sin título propio (pantalla de detalle) la etiqueta ya es la línea en negrita:
-                // repetirla debajo era el clásico doble mensaje.
+                // Without its own title (detail screen) the label is already the bold line:
+                // repeating it below read as a duplicated message.
                 if (title != null) {
                     Text(
                         state.label,

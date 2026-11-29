@@ -32,7 +32,7 @@ class ImportFdTest {
         val dest = File(tmp.root, "mods/copiado.jar")
         dest.parentFile!!.mkdirs()
 
-        // El stream se deja abierto a proposito: el core cierra el descriptor al terminar.
+        // The stream is left open on purpose: the core closes the descriptor when it finishes.
         val stream = FileInputStream(source)
         val bytes = Core.nativeImportFd(rawFd(stream.fd), dest.absolutePath)
 

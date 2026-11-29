@@ -136,10 +136,10 @@ object Engines {
         val mem = config.memoryMb.coerceIn(256, 8192)
 
         val env = runtimeEnv(File(java))
-        // Sin -XX:+UseG1GC: los JVM de 32 bits (armv7) lo rechazan y el servidor muere
-        // con "Option -XX:+UseG1GC not supported"; el JVM elige su recolector.
-        // -Djava.io.tmpdir: el JDK de Termux trae java.io.tmpdir compilado apuntando a
-        // /data/data/com.termux/files/usr/tmp, que aquí no existe (JNA/oshi fallaban).
+        // No -XX:+UseG1GC: 32-bit JVMs reject it and the server dies with "Option
+        // -XX:+UseG1GC not supported"; the JVM picks its own collector.
+        // -Djava.io.tmpdir: the Termux JDK bakes java.io.tmpdir to
+        // /data/data/com.termux/files/usr/tmp, which does not exist here (JNA/oshi failed).
         val jvmArgs = listOfNotNull(
             "-Xms${mem}M",
             "-Xmx${mem}M",

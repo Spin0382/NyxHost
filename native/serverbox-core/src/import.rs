@@ -21,7 +21,7 @@ pub fn import_fd(fd: c_int, dest: &Path) -> Result<u64, String> {
     match copied {
         Ok(bytes) => Ok(bytes),
         Err(err) => {
-            // Un archivo a medias parecería un addon válido.
+            // A half-written file would look like a valid addon.
             let _ = std::fs::remove_file(dest);
             Err(format!("Copia fallida: {err}"))
         }

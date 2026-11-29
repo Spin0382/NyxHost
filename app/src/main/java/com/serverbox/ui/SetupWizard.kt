@@ -105,7 +105,7 @@ private const val LATEST = "Última"
 fun SetupWizard(
     vm: AppViewModel,
     onFinished: (ServerConfig) -> Unit,
-    /** "Nuevo servidor" mode: no setup banner, closable, same steps as the first-run wizard. */
+    /** "New server" mode: no setup banner, closable, same steps as the first-run wizard. */
     creating: Boolean = false,
     onDismiss: () -> Unit = {},
 ) {
@@ -249,11 +249,11 @@ fun SetupWizard(
             .imePadding()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        // TopAppBar en vez de una Row propia: fija los 64 dp de alto y reserva el slot de
-        // navegacion, asi que el titulo ya no salta de posicion ni de altura al aparecer la
-        // flecha atras (antes la fila media lo que ocupara su hijo mas alto, 48 dp del boton
-        // contra 28 dp de la linea del titulo, y el hueco con el indicador cambiaba de
-        // 8,4 dp a 19,6 dp entre el paso 1 y el 2).
+        // TopAppBar instead of a hand-rolled Row: it fixes the 64 dp height and reserves the
+        // navigation slot, so the title no longer jumps in position or height when the back
+        // arrow appears (the old Row measured its tallest child, a 48 dp button against a
+        // 28 dp title line, and the gap above the indicator changed from 8.4 dp to 19.6 dp
+        // between step 1 and step 2).
         TopAppBar(
             title = {
                 Text(
@@ -285,8 +285,8 @@ fun SetupWizard(
             modifier = Modifier.statusBarsPadding(),
         )
 
-        // Fuera del scroll: en el paso de configuracion la pagina mide mas de dos pantallas y
-        // el indicador de progreso desaparecia justo cuando uno necesita saber en que paso esta.
+        // Outside the scroll: on the settings step the page is over two screens tall and the
+        // progress indicator vanished right when the user needs to know which step they are on.
         if (step > 0) {
             StepIndicator(
                 current = step + 1,
@@ -296,11 +296,11 @@ fun SetupWizard(
             )
         }
 
-        // Eje compartido de Material 3: el paso que entra desacelera desde el borde de
-        // avance y el que sale acelera hacia fuera. Sin esto el wizard cortaba de golpe.
-        // El scroll va DENTRO de cada paso, no por fuera: AnimatedContent mide a la vez el
-        // contenido que entra y el que sale, y dentro de un verticalScroll (altura ilimitada)
-        // esa medición salia mal y el paso se pintaba cortado y con el titulo perdido.
+        // Material 3 shared axis: the incoming step decelerates from the leading edge and the
+        // outgoing one accelerates away. Without it the wizard cut abruptly.
+        // The scroll lives INSIDE each step, not outside: AnimatedContent measures the
+        // incoming and outgoing content at once, and inside a verticalScroll (unbounded
+        // height) that measurement came out wrong and the step drew clipped, title missing.
         AnimatedContent(
             targetState = step,
             contentAlignment = Alignment.TopStart,
@@ -832,9 +832,9 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        // Sin override de colores: con el esquema tonal completo, los valores por defecto de
-        // Material3 (onPrimary/primary marcado, outline/surfaceContainerHighest sin marcar)
-        // ya salen del verde de la app. Sobrescribirlos era tapar los roles que faltaban.
+        // No colour override: with the full tonal scheme, the Material3 defaults
+        // (onPrimary/primary checked, outline/surfaceContainerHighest unchecked) already come
+        // out in the app's green. Overriding them hid the roles that were missing.
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
@@ -969,8 +969,8 @@ private fun InstallButton(
             .fillMaxWidth()
             .height(54.dp),
     ) {
-        // labelLarge lo aporta el propio Button: antes se pisaba con Bold + letterSpacing de
-        // 1 sp y la etiqueta iba en mayusculas, que es el patron de botones de Material 2.
+        // labelLarge comes from Button itself: it used to be overridden with Bold +
+        // 1 sp letterSpacing and the label was upper case, which is the Material 2 button style.
         Text(label)
         Spacer(Modifier.width(8.dp))
         Icon(
@@ -1068,8 +1068,8 @@ private fun VersionButton(
         modifier = modifier
             .height(52.dp)
             .clip(MaterialTheme.shapes.medium)
-            // Seleccion = relleno de contenedor, igual que tarjetas y chips. Antes solo cambio
-            // de borde y de color de texto, y quedaba otro lenguaje visual distinto.
+            // Selection = container fill, like cards and chips. It used to change only the
+            // border and text colour, which read as a different visual language.
             .background(
                 if (selected) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surface
@@ -1112,10 +1112,10 @@ private fun DarkField(
     modifier: Modifier = Modifier,
     numeric: Boolean = false,
 ) {
-    // Criterio del proyecto: el label dentro del borde solo en campos de seleccion (el valor
-    // nunca esta vacio, asi que no se confunde). En un campo editable vacio el label en reposo
-    // se lee como si fuera el contenido, y el ejemplo dejaba de verse. Va arriba, y el nombre
-    // accesible se declara aparte para que TalkBack lo anuncie.
+    // Project rule: the label goes inside the border only on selection fields (the value is
+    // never empty, so it cannot be confused). In an empty editable field a resting label reads
+    // as content, and the placeholder stopped showing. It sits above, and the accessible name
+    // is declared separately so TalkBack announces it.
     Column {
         FieldLabel(label)
         OutlinedTextField(
@@ -1149,12 +1149,12 @@ private fun PillChip(text: String, selected: Boolean, onClick: () -> Unit) {
         selected = selected,
         onClick = onClick,
         label = { Text(text) },
-        // null cuando no hay check: reservar el slot dejaba un hueco vacio en cada chip sin
-        // seleccionar. Sin slot la etiqueta se desplaza al seleccionar, que es como se
-        // comporta el chip de filtro de Material 3.
+        // null when there is no check: reserving the slot left an empty gap on every
+        // unselected chip. Without the slot the label shifts on selection, which is how the
+        // Material 3 filter chip behaves.
         leadingIcon = if (selected) check else null,
-        // Material3 pinta el chip a 32 dp y no expande el area tactil por si solo (visto en
-        // el bytecode de ChipKt de 1.2.1), y 32 dp queda bajo el minimo de accesibilidad.
+        // Material3 draws the chip at 32 dp and does not expand the touch area by itself
+        // (seen in the ChipKt bytecode of 1.2.1), and 32 dp is below the accessibility minimum.
         modifier = Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp),
     )
 }

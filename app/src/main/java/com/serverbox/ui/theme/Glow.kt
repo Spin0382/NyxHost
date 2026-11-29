@@ -16,17 +16,17 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 
 /**
- * Halo ambiental: dos manchas de luz en las esquinas, arriba a la derecha y abajo a la
- * izquierda. Gris con el servidor parado, color de marca cuando esta en marcha.
+ * Ambient glow: two pools of light in the corners, top right and bottom left. Grey while the
+ * server is stopped, brand colour while it runs.
  *
- * Es luz detras de la interfaz, no desenfoque: `Modifier.blur()` se apoya en `RenderEffect`
- * y exige API 31, asi que con `minSdk = 26` no pintaria nada en Android 8-11 (el movil de
- * pruebas es Android 10) y sobre una consola que se actualiza a rafagas seria carisimo en un
- * gama baja.
+ * This is light behind the UI, not a blur: `Modifier.blur()` relies on `RenderEffect`, needs
+ * API 31, and with `minSdk = 26` would draw nothing on Android 8-11 (the test phone is
+ * Android 10), and on a console that updates in bursts it would be far too expensive on a
+ * low-end GPU.
  *
- * Se aplica como `Modifier` sobre la caja que ya existe en lugar de montar un `Canvas` hijo:
- * un nodo de layout menos y, sobre todo, los dos degradados se construyen una vez y se
- * reutilizan. Dentro de un `Canvas` se asignaban dos shaders en cada pasada de dibujado.
+ * Applied as a `Modifier` on the box that already exists instead of nesting a `Canvas`: one
+ * less layout node and, above all, the two gradients are built once and reused. Inside a
+ * `Canvas` two shaders were assigned on every draw pass.
  */
 @Composable
 fun Modifier.ambientGlow(
@@ -34,8 +34,8 @@ fun Modifier.ambientGlow(
     base: Color = MaterialTheme.colorScheme.background,
 ): Modifier {
     val scheme = MaterialTheme.colorScheme
-    // Sin servidor la luz es gris y la marca no aparece; al encender se llenan las esquinas
-    // del color principal. El color lleva el estado, no hay que duplicarlo en una etiqueta.
+    // With no server the light is grey and the brand colour stays out; on start it fills the
+    // corners with the primary colour. Colour carries the state, so no label has to repeat it.
     val tint by animateColorAsState(
         targetValue = if (active) scheme.primary else scheme.outline,
         animationSpec = tween(
@@ -80,8 +80,8 @@ private class GlowNode(
     private var boxB = Rect.Zero
 
     override fun ContentDrawScope.draw() {
-        // Orden: color base, halo y despues el contenido. Si el halo se dibujara despues de
-        // drawContent pintaria por encima de las tarjetas.
+        // Order: base colour, glow, then content. Drawn after drawContent the glow would paint
+        // over the cards.
         drawRect(base)
         var a = cornerA
         var b = cornerB
@@ -98,9 +98,9 @@ private class GlowNode(
                 center = Offset(-w * 0.04f, h * 0.66f),
                 radius = w,
             )
-            // Cada degradado se recorta a la caja de su circulo: pintar los dos sobre todo el
-            // lienzo duplicaba el relleno de pantalla completa en una GPU de gama baja, y
-            // fuera del radio el pincel ya es transparente, asi que el resultado es identico.
+            // Each gradient is clipped to its own circle box: painting both over the whole
+            // canvas doubled full-screen fill on a low-end GPU, and outside the radius the
+            // brush is already transparent, so the result is identical.
             val rA = w * 0.90f
             val cxA = w * 1.02f
             val cyA = h * 0.02f

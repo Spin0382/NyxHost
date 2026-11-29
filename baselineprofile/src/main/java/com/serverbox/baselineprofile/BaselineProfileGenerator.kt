@@ -9,8 +9,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Genera un baseline profile del arranque, la lista, el detalle/consola, el wizard y el
- * sheet del túnel. No crea, instala ni modifica servidores: sólo navega por la UI.
+ * Generates a baseline profile for startup, the list, the detail/console, the wizard and the
+ * tunnel sheet. It never creates, installs or modifies servers: it only walks the UI.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {

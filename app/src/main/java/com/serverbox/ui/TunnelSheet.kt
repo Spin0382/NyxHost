@@ -85,7 +85,7 @@ Playit te permite jugar con tus amigos creando una IP para tu servidor mediante 
 fun TunnelChip(playit: StateFlow<PlayitManager.PlayitState>, onClick: () -> Unit) {
     // Collected here so playit state changes only recompose the chip, not the whole screen.
     val state by playit.collectAsStateWithLifecycle()
-    // tertiary = verde de estado (tunel con direccion publica), no color de marca.
+    // tertiary = status green (tunnel with a public address), not brand colour.
     val dot = when {
         state.address != null -> MaterialTheme.colorScheme.tertiary
         state.running -> MaterialTheme.colorScheme.secondary
@@ -155,8 +155,8 @@ fun TunnelSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        // surfaceContainerLow: la hoja debe quedar un peldanio tonal por encima del canvas.
-        // La forma se deja la de Material3 (extraLarge) en lugar de reinventar los radios.
+        // surfaceContainerLow: the sheet must sit one tonal step above the canvas.
+        // The shape stays Material3's own (extraLarge) instead of reinventing the radii.
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
@@ -472,7 +472,7 @@ private fun RunningContent(
     }
 }
 
-/** Linea de estado de playit. La marca va en la cabecera de la hoja, no aqui. */
+/** Playit status line. The brand lives in the sheet header, not here. */
 @Composable
 private fun TunnelLead(title: String) {
     Text(
@@ -523,8 +523,8 @@ private fun AddressLine(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                // Punto seguido de espacio de ancho cero: el host solo puede partirse
-                // despues de un punto, nunca dentro de "tun".
+                // Dot followed by a zero-width space: the host can only break
+                // after a dot, never inside "tun".
                 value.replace(".", ".\u200B"),
                 style = MaterialTheme.typography.bodyMedium,
                 fontFamily = GoogleSansCode,

@@ -29,7 +29,7 @@ object Core {
     /** TERM to the group, 5 s grace, KILL; blocks until the process is reaped. */
     external fun nativeStop(pid: Int)
 
-    // --- índice de servidores (handles opacos por instancia) ---
+    // --- server index (opaque per-instance handles) ---
 
     external fun nativeRepoOpen(path: String): Long
     external fun nativeRepoList(handle: Long): String
@@ -37,9 +37,9 @@ object Core {
     external fun nativeRepoFlush(handle: Long)
     external fun nativeRepoDelete(handle: Long, id: String)
 
-    // --- red y descargas ---
+    // --- network and downloads ---
 
-    /** Progreso fino de descarga; se invoca en el hilo que inició la descarga. */
+    /** Called on the thread that started the download. */
     fun interface Progress {
         fun onProgress(fraction: Float)
     }
@@ -50,17 +50,14 @@ object Core {
 
     external fun nativeDebExtract(debPath: String, prefixPath: String): Long
 
-    // --- túnel ---
+    // --- tunnel ---
 
-    /** Dirección pública en la salida de `playit-cli status`, o null si aún no hay. */
+    /** Public address from `playit-cli status`, or null while there is none. */
     external fun nativePlayitAddress(raw: String): String?
 
-    // --- importación SAF ---
+    // --- SAF imports ---
 
-    /**
-     * Copia el archivo abierto en [fd] (Kotlin llama antes a `detachFd()`, así que el
-     * descriptor pasa a ser del core) dentro de [destPath]. Devuelve los bytes copiados.
-     */
+    /** Copies [fd] (detached from Kotlin, so the core owns it) into [destPath]. */
     external fun nativeImportFd(fd: Int, destPath: String): Long
 
     external fun nativeHttpDownload(

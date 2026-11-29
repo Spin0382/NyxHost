@@ -34,7 +34,7 @@ pub fn address(raw: &str) -> Option<String> {
         while end < bytes.len() && is_host_char(bytes[end]) {
             end += 1;
         }
-        // Recorta puntos y guiones que arrastraría el final de una frase.
+        // Trim dots and dashes the end of a sentence would drag in.
         let mut host_end = end;
         while host_end > start && (bytes[host_end - 1] == b'.' || bytes[host_end - 1] == b'-') {
             host_end -= 1;
@@ -45,7 +45,7 @@ pub fn address(raw: &str) -> Option<String> {
             && !EXCLUDED_HOSTS.contains(&host)
             && !EXCLUDED_PREFIXES.iter().any(|prefix| host.starts_with(prefix))
         {
-            // La UI muestra el texto tal cual, así que se conserva el caso.
+            // The UI shows the text as printed, so the casing is kept.
             let mut result = raw[start..host_end].to_string();
             if host_end < bytes.len() && bytes[host_end] == b':' {
                 let mut port_end = host_end + 1;

@@ -20,7 +20,7 @@ import org.junit.rules.TemporaryFolder
 
 class ProcessHostTest {
 
-    /** Un zombi cuenta como vivo hasta que se recolecta. */
+    /** A zombie counts as alive until it is reaped. */
     private fun pidExists(pid: Int): Boolean = File("/proc/$pid").isDirectory
 
 
@@ -108,7 +108,7 @@ class ProcessHostTest {
             host.stop("tree")
             withTimeout(12_000) { host.awaitStopped("tree", 12_000) }
 
-            // El hijo puede quedar un instante como zombie hasta que init lo cosecha.
+            // The child can stay a zombie for an instant until init reaps it.
             val deadline = System.currentTimeMillis() + 5_000
             while (pidExists(child!!.toInt()) && System.currentTimeMillis() < deadline) {
                 delay(50)
@@ -129,12 +129,12 @@ class ProcessHostTest {
             val pid = store.snapshot("ghost").firstNotNullOf { it.text.substringAfter("pid ", "").trimEnd(')').toIntOrNull() }
             assertTrue(host.isRunning("ghost"))
 
-            // Lo mismo que hace pumpCommands cuando el pipe rechaza una escritura.
+            // What pumpCommands does when the pipe rejects a write.
             host.markStopped("ghost", pid)
 
             assertFalse(host.isRunning("ghost"))
             assertTrue(host.runningIds().isEmpty())
-            // Sin canal: el comando se descarta en silencio, sin mensaje de error falso.
+            // No channel: the command is dropped silently, with no false error line.
             host.sendCommand("ghost", "stop")
             assertTrue(store.snapshot("ghost").none { it.text.contains("No se pudo enviar") })
         } finally {

@@ -54,7 +54,7 @@ fn extract_data(source: &mut File, name: &str, size: u64, prefix: &Path) -> Resu
     for entry in tar.entries().map_err(|e| e.to_string())? {
         let mut entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path().map_err(|e| e.to_string())?.into_owned();
-        // Rutas que escapan del prefix (../ o absolutas) se descartan, no se confian.
+        // Paths escaping the prefix (../ or absolute) are skipped, not trusted.
         if resolve(prefix, &path).is_none() {
             continue;
         }
