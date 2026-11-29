@@ -21,6 +21,7 @@ pub mod repo;
 pub mod http;
 pub mod deb;
 pub mod playit;
+pub mod import;
 
 use repo::Repository;
 
@@ -673,6 +674,32 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativePlayitAddress<'local
             std::ptr::null_mut()
         }
     }
+}
+
+// --- SAF import JNI ----------------------------------------------------------
+
+/// Takes ownership of `fd` (Kotlin called `detachFd`) and returns the bytes copied.
+///
+/// # Safety
+/// Called by the JVM; `env` is valid for the call.
+#[no_mangle]
+pub extern "system" fn Java_com_serverbox_engine_Core_nativeImportFd<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    fd: i32,
+    dest_path: JString<'local>,
+) -> i64 {
+    catch_unwind_jni(&mut env, |env| {
+        let dest: String = env.get_string(&dest_path)?.into();
+        match import::import_fd(fd, Path::new(&dest)) {
+            Ok(bytes) => Ok(bytes as i64),
+            Err(message) => {
+                throw(env, &message)?;
+                Ok(-1i64)
+            }
+        }
+    })
+    .unwrap_or(-1)
 }
 
 // --- tests -------------------------------------------------------------------

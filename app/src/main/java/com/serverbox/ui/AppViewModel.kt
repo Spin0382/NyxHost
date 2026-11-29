@@ -13,6 +13,7 @@ import com.serverbox.download.Http
 import com.serverbox.download.McDownloaders
 import com.serverbox.download.ModpackInstaller
 import com.serverbox.download.Modrinth
+import com.serverbox.engine.Core
 import com.serverbox.engine.Engines
 import com.serverbox.model.GameType
 import com.serverbox.model.ServerConfig
@@ -311,6 +312,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Copies a SAF document into [dest] by handing its raw fd to the core: the bytes never
+     * pass through a JVM buffer, which matters for a 100 MB jar on a 2 GB phone.
+     */
+    private fun copyPicked(uri: Uri, dest: File) {
+        val descriptor = app.contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IllegalStateException("No se pudo abrir el archivo")
+        // detachFd() hands ownership over; the core closes it even if the copy fails.
+        Core.nativeImportFd(descriptor.detachFd(), dest.absolutePath)
+    }
+
+    /**
      * Copies a user-picked file (SAF) into [relativeDir] of the server. A `.jar` dropped in
      * the root of a Minecraft server keeps the old behaviour: it replaces `server.jar`.
      */
@@ -330,11 +342,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     File(dir, AddonFiles.uniqueName(dir.list()?.toSet() ?: emptySet(), targetName))
                 }
-                val opened = app.contentResolver.openInputStream(uri)
-                    ?: throw IllegalStateException("No se pudo abrir el archivo")
-                opened.use { input ->
-                    dest.outputStream().use { output -> input.copyTo(output) }
-                }
+                copyPicked(uri, dest)
                 if (replacesServerJar) dest.setExecutable(true, false)
                 touchFs(id)
                 console.append(
@@ -364,11 +372,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     val name = AddonFiles.sanitize(displayName(uri) ?: "addon.jar")
                     val target = File(dir, AddonFiles.uniqueName(dir.list()?.toSet() ?: emptySet(), name))
-                    val opened = app.contentResolver.openInputStream(uri)
-                        ?: throw IllegalStateException("No se pudo abrir el archivo")
-                    opened.use { input ->
-                        target.outputStream().use { output -> input.copyTo(output) }
-                    }
+                    copyPicked(uri, target)
                     imported++
                 } catch (e: Exception) {
                     console.append(id, ConsoleLine("> Addon no importado: ${e.message}", isError = true))

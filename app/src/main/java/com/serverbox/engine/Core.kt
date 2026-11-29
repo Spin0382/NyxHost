@@ -55,6 +55,14 @@ object Core {
     /** Dirección pública en la salida de `playit-cli status`, o null si aún no hay. */
     external fun nativePlayitAddress(raw: String): String?
 
+    // --- importación SAF ---
+
+    /**
+     * Copia el archivo abierto en [fd] (Kotlin llama antes a `detachFd()`, así que el
+     * descriptor pasa a ser del core) dentro de [destPath]. Devuelve los bytes copiados.
+     */
+    external fun nativeImportFd(fd: Int, destPath: String): Long
+
     external fun nativeHttpDownload(
         url: String,
         destPath: String,
