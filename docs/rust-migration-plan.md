@@ -185,20 +185,27 @@ medir: tamaño APK, arranque en frío (Macrobenchmark), RSS con servidor Paper a
 Criterio de aceptación: paridad byte-idéntica de `servers.json`, mismos mensajes de consola,
 mismos tiempos de parada, y `assembleRelease` + `testDebugUnitTest` (los que queden) en verde.
 
-**Medido el 29/11 en el Redmi 9A (Android 10, armv7, 2 GB), release firmado,
-tres corridas por métrica:**
+**Medido el 29/11 en el Redmi 9A (Android 10, armv7, 2 GB), release firmado por
+CI, mismo equipo ocioso, mismo modo de compilación (`speed-profile`) y los dos APKs
+corridos en la misma sesión:**
 
-| Métrica | v0.1.0 (antes) | con fases 2/3/4/5/6/7 |
+| Métrica | v0.1.0 (antes) | ahora |
 |---|---|---|
 | APK | 2,12 MB | 9,17 MB |
-| Arranque en frío (`am start -W`) | 771-779 ms | 935-986 ms |
-| PSS en reposo | 55,9-57,2 MB | 41,1-41,4 MB |
-| PSS con Terraria corriendo | (mismo orden) | 39,7-43,8 MB |
+| Arranque en frío (`am start -W`) | 479 ms (470-480) | 479 ms (476-480) |
+| PSS en reposo | 42,6-43,8 MB | 42,7-43,9 MB |
 
-El APK crece por `ring` (TLS), `liblzma` (xz) y el resto del árbol de `ureq`: unos
-1,7-2,9 MB por ABI. `strip` + `lto` + `codegen-units = 1` recortaron 617 KB (9,78 a
-9,17 MB). El arranque paga el `dlopen` del core, unos 170 ms. El PSS baja ~15 MB:
-se fueron las clases de `Http`, `DebExtractor` y `org.tukaani:xz`, y el DEX es menor.
+Conclusiones que se sostienen: el único coste real y medible es el APK, que crece por
+`ring` (TLS), `liblzma` (xz) y el resto del árbol de `ureq`, unos 1,7-2,9 MB por ABI;
+`strip` + `lto` + `codegen-units = 1` ya recortaron 617 KB. Arranque y memoria quedan
+igual que antes de la migración.
+
+Medido también: el baseline profile es neutro en este equipo (`verify` 478 ms contra
+`speed-profile` 483 ms, cinco corridas cada uno) y la compilación AOT completa es
+peor (557 ms). Regenerarlo sigue teniendo sentido como mantenimiento, no como mejora.
+
+Cifras anteriores de este documento (935-986 ms y PSS 57 MB) se midieron con el
+teléfono ocupado instalando runtimes y servidores, y no eran comparables.
 
 ## 6. Riesgos
 
