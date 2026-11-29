@@ -207,6 +207,19 @@ peor (557 ms). Regenerarlo sigue teniendo sentido como mantenimiento, no como me
 Cifras anteriores de este documento (935-986 ms y PSS 57 MB) se midieron con el
 teléfono ocupado instalando runtimes y servidores, y no eran comparables.
 
+**CPU y frames navegando** (`CpuBenchmark`: abre la app una vez y desliza 12 s sin pausa,
+UiAutomator dentro del test; CPU de `/proc/<pid>/stat`, frames y jank de `gfxinfo`):
+
+| Build | CPU de un núcleo | Frames (12,5 s) | Jank |
+|---|---|---|---|
+| v0.1.0 | 41,6 % y 41,4 % | 744 y 738 | 572 y 462 |
+| actual | 41,2 % y 57,4 % | 767 y 758 | 198 y 0 |
+
+Lo que se sostiene: el CPU por frame al navegar es el mismo (~41 % de un núcleo) y las dos
+versiones mantienen unos 60 fps. El contador de jank no sirve para comparar: el mismo build
+dio 198 y 0 en dos pasadas, así que depende de lo que la lista esté cargando en ese momento.
+
+
 ## 6. Riesgos
 
 1. **Paridad de descargas** (8 sabores × versiones): el mayor riesgo. Mitigar con la fase
