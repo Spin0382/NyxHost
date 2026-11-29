@@ -185,18 +185,20 @@ medir: tamaño APK, arranque en frío (Macrobenchmark), RSS con servidor Paper a
 Criterio de aceptación: paridad byte-idéntica de `servers.json`, mismos mensajes de consola,
 mismos tiempos de parada, y `assembleRelease` + `testDebugUnitTest` (los que queden) en verde.
 
-**Medido el 28/11 en el Redmi 9A (Android 10, armv7, 2 GB), release firmado:**
+**Medido el 29/11 en el Redmi 9A (Android 10, armv7, 2 GB), release firmado,
+tres corridas por métrica:**
 
-| Métrica | v0.1.0 (antes) | con fases 2/3/4/5 |
+| Métrica | v0.1.0 (antes) | con fases 2/3/4/5/6/7 |
 |---|---|---|
-| APK | 2,12 MB | 9,17 MB (9,78 antes de `strip` + LTO) |
-| Arranque en frío (`am start -W`) | 776 ms | 997 ms |
-| PSS en reposo | ~57 MB | ~46-49 MB |
+| APK | 2,12 MB | 9,17 MB |
+| Arranque en frío (`am start -W`) | 771-779 ms | 935-986 ms |
+| PSS en reposo | 55,9-57,2 MB | 41,1-41,4 MB |
+| PSS con Terraria corriendo | (mismo orden) | 39,7-43,8 MB |
 
-El APK crece por `ring` (TLS), `liblzma` (xz) y el resto del árbol de `ureq`, unos
-2,3 MB por ABI; `strip` + `lto` + `codegen-units=1` ya recortaron 617 KB. El arranque
-paga el `dlopen` del core (unos 220 ms). El PSS baja ~9 MB: se fueron las clases de
-`Http`/`org.tukaani:xz` y el DEX es menor.
+El APK crece por `ring` (TLS), `liblzma` (xz) y el resto del árbol de `ureq`: unos
+1,7-2,9 MB por ABI. `strip` + `lto` + `codegen-units = 1` recortaron 617 KB (9,78 a
+9,17 MB). El arranque paga el `dlopen` del core, unos 170 ms. El PSS baja ~15 MB:
+se fueron las clases de `Http`, `DebExtractor` y `org.tukaani:xz`, y el DEX es menor.
 
 ## 6. Riesgos
 
