@@ -527,12 +527,6 @@ private fun StepIndicator(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GameStep(motionScale: Float, selected: Int, onSelect: (Int) -> Unit) {
-    Text(
-        "Elige un juego",
-        style = MaterialTheme.typography.headlineSmall,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-    Spacer(Modifier.height(16.dp))
     GameCard(
         motionScale = motionScale,
         title = "Minecraft",
