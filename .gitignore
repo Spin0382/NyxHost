@@ -23,3 +23,6 @@ native/target/
 
 # Rust
 native/serverbox-core/target/
+
+# Salida de cargoBuildCore
+app/src/main/jniLibs/
