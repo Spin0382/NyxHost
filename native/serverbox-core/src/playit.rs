@@ -1,9 +1,8 @@
 //! Tunnel address parsing behind com.serverbox.tunnel.PlayitStatus.
 //!
-//! `playit-cli status` prints several URLs (api, dashboard, claim) next to the real
-//! tunnel host, so the rule is: first host that ends in one of the playit domains, is not
-//! a bare domain and is not one of the site/API prefixes. Hand-rolled instead of a regex
-//! crate: this file is the only regex-shaped rule in the core.
+//! `playit-cli status` prints api, dashboard and claim URLs next to the real tunnel host,
+//! so the rule is: first host ending in a playit domain that is not a bare domain nor a
+//! site/API prefix. Hand-rolled to avoid pulling a regex crate for one rule.
 
 const SUFFIXES: [&str; 3] = ["playit.gg", "played.gg", "ply.gg"];
 const EXCLUDED_HOSTS: [&str; 3] = ["playit.gg", "played.gg", "ply.gg"];
@@ -13,7 +12,6 @@ fn is_host_char(b: u8) -> bool {
     b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-'
 }
 
-/// Every label non-empty, and only [a-z0-9-] inside labels.
 fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && host.split('.').all(|label| {
@@ -36,7 +34,7 @@ pub fn address(raw: &str) -> Option<String> {
         while end < bytes.len() && is_host_char(bytes[end]) {
             end += 1;
         }
-        // Trim separators that bleeding into the next sentence would leave behind.
+        // Recorta puntos y guiones que arrastraría el final de una frase.
         let mut host_end = end;
         while host_end > start && (bytes[host_end - 1] == b'.' || bytes[host_end - 1] == b'-') {
             host_end -= 1;
@@ -47,7 +45,7 @@ pub fn address(raw: &str) -> Option<String> {
             && !EXCLUDED_HOSTS.contains(&host)
             && !EXCLUDED_PREFIXES.iter().any(|prefix| host.starts_with(prefix))
         {
-            // Keep the original casing in what the UI shows.
+            // La UI muestra el texto tal cual, así que se conserva el caso.
             let mut result = raw[start..host_end].to_string();
             if host_end < bytes.len() && bytes[host_end] == b':' {
                 let mut port_end = host_end + 1;

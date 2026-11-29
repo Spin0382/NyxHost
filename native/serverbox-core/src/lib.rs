@@ -1,8 +1,5 @@
-//! serverbox_core: spawns game servers into their own process group and stops the
-//! whole group with killpg, replacing the shell-wrapper + /proc walk the Kotlin
-//! ProcessHost needed because Android does not expose Process.pid().
-//!
-//! The JVM side (com.serverbox.engine.Core) loads this as libserverbox_core.so.
+//! serverbox_core: game servers run in their own process group, so one killpg stops the
+//! whole tree. The JVM side (com.serverbox.engine.Core) loads this as libserverbox_core.so.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -219,8 +216,6 @@ fn pump_lines(
 
 // --- JNI ---------------------------------------------------------------------
 
-/// # Safety
-/// Called by the JVM; `env` and the references are valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeStart<'local>(
     mut env: JNIEnv<'local>,
@@ -305,8 +300,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeStart<'local>(
     .unwrap_or(-1)
 }
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeWriteStdin<'local>(
     mut env: JNIEnv<'local>,
@@ -321,8 +314,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeWriteStdin<'local>(
     .unwrap_or(false)
 }
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeStop<'local>(
     mut env: JNIEnv<'local>,
@@ -403,8 +394,6 @@ fn fail_without_jni(env: &mut JNIEnv) {
     }
 }
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoOpen<'local>(
     mut env: JNIEnv<'local>,
@@ -430,8 +419,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoOpen<'local>(
     .unwrap_or(0)
 }
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoList<'local>(
     mut env: JNIEnv<'local>,
@@ -456,8 +443,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoList<'local>(
     return env.new_string(&json).expect("repo list");
 }
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoStageSave<'local>(
     mut env: JNIEnv<'local>,
@@ -485,8 +470,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoStageSave<'local
     });
 }
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoFlush<'local>(
     mut env: JNIEnv<'local>,
@@ -505,8 +488,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoFlush<'local>(
     });
 }
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoDelete<'local>(
     mut env: JNIEnv<'local>,
@@ -529,8 +510,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeRepoDelete<'local>(
 
 // --- http JNI ----------------------------------------------------------------
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpGet<'local>(
     mut env: JNIEnv<'local>,
@@ -559,8 +538,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpGet<'local>(
     }
 }
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpGetBytes<'local>(
     mut env: JNIEnv<'local>,
@@ -587,8 +564,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpGetBytes<'local>
     }
 }
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpDownload<'local>(
     mut env: JNIEnv<'local>,
@@ -624,8 +599,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeHttpDownload<'local>
 
 // --- deb JNI ----------------------------------------------------------------
 
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeDebExtract<'local>(
     mut env: JNIEnv<'local>,
@@ -651,8 +624,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeDebExtract<'local>(
 
 /// Returns the tunnel address or `null` (no exception) when there is none yet.
 ///
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativePlayitAddress<'local>(
     mut env: JNIEnv<'local>,
@@ -680,8 +651,6 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativePlayitAddress<'local
 
 /// Takes ownership of `fd` (Kotlin called `detachFd`) and returns the bytes copied.
 ///
-/// # Safety
-/// Called by the JVM; `env` is valid for the call.
 #[no_mangle]
 pub extern "system" fn Java_com_serverbox_engine_Core_nativeImportFd<'local>(
     mut env: JNIEnv<'local>,

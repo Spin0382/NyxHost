@@ -11,7 +11,6 @@ use std::path::{Component, Path, PathBuf};
 
 const TERMUX_PREFIX: &str = "data/data/com.termux/files/";
 
-/// Extracts `deb` into `prefix`, returning the number of entries written.
 pub fn extract(deb: &Path, prefix: &Path) -> Result<usize, String> {
     let mut archive = File::open(deb).map_err(|e| format!("No se pudo abrir {deb:?}: {e}"))?;
     let mut magic = [0u8; 8];
@@ -55,7 +54,7 @@ fn extract_data(source: &mut File, name: &str, size: u64, prefix: &Path) -> Resu
     for entry in tar.entries().map_err(|e| e.to_string())? {
         let mut entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path().map_err(|e| e.to_string())?.into_owned();
-        // Anything outside the prefix (../ or an absolute path) is skipped, not trusted.
+        // Rutas que escapan del prefix (../ o absolutas) se descartan, no se confian.
         if resolve(prefix, &path).is_none() {
             continue;
         }
@@ -148,7 +147,6 @@ mod tests {
         dir
     }
 
-    /// Builds a real .deb: ar wrapper around `data.tar.xz`.
     fn build_deb(entries: &[(&str, &[u8], u32)]) -> PathBuf {
         let mut tar_bytes = Vec::new();
         {
@@ -160,7 +158,6 @@ mod tests {
                 header.set_cksum();
                 builder.append_data(&mut header, path, *body).unwrap();
             }
-            // A directory and a symlink using an absolute Termux path.
             let mut header = tar::Header::new_gnu();
             header.set_entry_type(tar::EntryType::Symlink);
             header.set_size(0);
@@ -213,7 +210,6 @@ mod tests {
         assert_eq!(fs::read(&readme).unwrap(), b"hola");
         assert_eq!(fs::metadata(&readme).unwrap().permissions().mode() & 0o100, 0);
 
-        // The absolute Termux symlink is repointed into our own prefix.
         let link = prefix.join("usr/bin/linked");
         assert_eq!(fs::read_link(&link).unwrap(), tool);
     }

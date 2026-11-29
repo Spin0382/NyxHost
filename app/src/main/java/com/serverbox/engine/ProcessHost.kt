@@ -15,11 +15,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Supervises server child processes: start/stop, console pumping (done by the Rust core,
- * which batches stdout/stderr) and running-state exposed as a StateFlow for the UI.
- *
- * Commands typed by the user go through a per-process queue so a blocked stdin pipe can
- * never freeze the UI thread.
+ * Supervises server children: start/stop, running-state for the UI and a per-process command
+ * queue, so a blocked stdin pipe can never freeze the UI thread.
  */
 class ProcessHost(
     private val console: ConsoleStore,
@@ -37,7 +34,7 @@ class ProcessHost(
 
     fun runningIds(): Set<String> = processes.keys.toSet()
 
-    /** Starts [spec] for [config]. Returns false if it is already running. */
+    /** False when the server was already running. */
     fun start(config: ServerConfig, spec: LaunchSpec): Boolean {
         synchronized(lock) {
             if (processes.containsKey(config.id)) return false
@@ -90,8 +87,7 @@ class ProcessHost(
     }
 
     /**
-     * Queues a command for the process. Never blocks the caller: the pipe write happens on
-     * the IO dispatcher, so a server that is not draining stdin cannot freeze the UI.
+     * Queues a command; never blocks the caller, the pipe write happens on the IO dispatcher.
      */
     fun sendCommand(id: String, command: String) {
         val text = command.trim()
@@ -102,7 +98,7 @@ class ProcessHost(
         }
     }
 
-    /** Drops a server that is gone, whichever way we found out. */
+    /** Clears a server that is gone, whichever way we found out. */
     internal fun markStopped(id: String, pid: Int) {
         synchronized(lock) {
             if (processes[id] == pid) {
@@ -129,7 +125,7 @@ class ProcessHost(
         }
     }
 
-    /** Rust pumps the output and reports the exit; here we only mirror it into the maps. */
+    /** Rust pumps output and reports the exit; here they are only mirrored into the maps. */
     private fun listener(id: String) = object : Core.Listener {
         override fun onLines(isError: Boolean, lines: Array<String>) {
             console.appendAll(id, lines.map { ConsoleLine(it, isError = isError) })

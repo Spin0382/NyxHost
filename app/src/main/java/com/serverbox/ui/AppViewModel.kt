@@ -311,14 +311,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         revision.value += 1
     }
 
-    /**
-     * Copies a SAF document into [dest] by handing its raw fd to the core: the bytes never
-     * pass through a JVM buffer, which matters for a 100 MB jar on a 2 GB phone.
-     */
+    /** Copia un documento SAF con el fd del core: los bytes no pasan por un buffer de Java. */
     private fun copyPicked(uri: Uri, dest: File) {
         val descriptor = app.contentResolver.openFileDescriptor(uri, "r")
             ?: throw IllegalStateException("No se pudo abrir el archivo")
-        // detachFd() hands ownership over; the core closes it even if the copy fails.
+        // detachFd() cede la propiedad: el core cierra el descriptor aunque la copia falle.
         Core.nativeImportFd(descriptor.detachFd(), dest.absolutePath)
     }
 

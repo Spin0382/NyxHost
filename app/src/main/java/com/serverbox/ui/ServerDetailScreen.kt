@@ -196,9 +196,8 @@ fun ServerDetailScreen(
                 )
             },
         ) { padding ->
-            // Con el teclado abierto la cabecera e info se comen el alto y la consola
-            // quedaba en dos líneas: mientras el IME esté visible se pliegan y la consola
-            // crece. Se mira el IME y no el foco: "atrás" cierra el teclado sin quitar foco.
+            // Con el IME visible la cabecera se pliega y la consola se queda el alto. Se mira
+            // el IME y no el foco: "atrás" cierra el teclado sin quitar el foco.
             @OptIn(ExperimentalLayoutApi::class)
             val typing = WindowInsets.isImeVisible
             Column(

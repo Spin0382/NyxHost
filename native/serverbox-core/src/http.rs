@@ -1,6 +1,5 @@
-//! Download kernel behind com.serverbox.download.Http: resume with Range, hash and
-//! size verification, and the GET/POST helpers the catalogs use. rustls + webpki
-//! roots, so nothing links against OpenSSL.
+//! Download kernel behind com.serverbox.download.Http. rustls with webpki roots, so
+//! nothing links against OpenSSL.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -99,7 +98,6 @@ fn matches_hash(path: &Path, expected: &str, alg: &HashAlg) -> bool {
     path.is_file() && hash_file(path, alg).map(|h| h.eq_ignore_ascii_case(expected)).unwrap_or(false)
 }
 
-/// GET returning the body as text, with the same single retry the app always had.
 pub fn get_text(url: &str) -> Result<String, String> {
     with_retry(url, |response| {
         let mut body = String::new();
@@ -158,7 +156,7 @@ pub fn parse_content_range(value: &str) -> Option<(i64, i64, i64)> {
     Some((start, end, total))
 }
 
-/// Resumable, hash-verified download into `dest` (writes `<dest>.part` first).
+/// Resumable, hash-verified download that writes `<dest>.part` first.
 pub fn download(
     url: &str,
     dest: &Path,
@@ -168,7 +166,6 @@ pub fn download(
     on_progress: &mut dyn FnMut(f32),
 ) -> Result<(), String> {
     let alg = HashAlg::from_name(algorithm);
-    // Already downloaded and verified: nothing to do.
     if !expected_hash.is_empty() && matches_hash(dest, expected_hash, &alg) {
         on_progress(1.0);
         return Ok(());
@@ -288,7 +285,7 @@ pub fn download(
             }
             done += read as i64;
             if total > 0 {
-                // One callback per integer percent instead of one per 64 KB.
+                // One callback per whole percent, not per 64 KB read.
                 let percent = (done * 100 / total) as i32;
                 if percent != last_percent {
                     last_percent = percent;
@@ -301,7 +298,6 @@ pub fn download(
     if let Err(err) = stream_result {
         return Err(format!("Descarga fallida: {err}"));
     }
-    // Truncated responses used to be renamed into place and only failed much later.
     if total > 0 && done != total {
         return Err(format!("Descarga incompleta: {done}/{total} bytes"));
     }

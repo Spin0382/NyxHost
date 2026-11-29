@@ -1,15 +1,11 @@
-//! SAF imports behind com.serverbox.ui.AppViewModel.
-//!
-//! Kotlin opens the document, detaches the descriptor and hands the raw fd over; the copy
-//! happens here so a 100 MB jar never allocates JVM-heap buffers. The fd ownership moves
-//! with the call, so it is always closed (a leaked fd would break later picks).
+//! SAF imports behind com.serverbox.ui.AppViewModel. The fd ownership moves with the call,
+//! so it is always closed even when the copy fails.
 
 use std::ffi::c_int;
 use std::fs::File;
 use std::os::unix::io::FromRawFd;
 use std::path::Path;
 
-/// Copies the file open on `fd` into `dest`, returning the bytes written.
 pub fn import_fd(fd: c_int, dest: &Path) -> Result<u64, String> {
     if fd < 0 {
         return Err("Descriptor inválido".to_string());
@@ -25,7 +21,7 @@ pub fn import_fd(fd: c_int, dest: &Path) -> Result<u64, String> {
     match copied {
         Ok(bytes) => Ok(bytes),
         Err(err) => {
-            // A half-written file would look like a valid addon to the user.
+            // Un archivo a medias parecería un addon válido.
             let _ = std::fs::remove_file(dest);
             Err(format!("Copia fallida: {err}"))
         }

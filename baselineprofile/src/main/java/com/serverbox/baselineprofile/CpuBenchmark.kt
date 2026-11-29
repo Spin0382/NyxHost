@@ -11,14 +11,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Cuánto CPU y cuántos frames cuesta moverse por la app.
- *
- * Abre la app una sola vez (nada de relanzarla en bucle) y desliza una pantalla larga de forma
- * continua durante [SECONDS] segundos, que es donde de verdad se dibuja: la lista de versiones
- * del asistente o el formulario de ajustes, según el estado de la app. Del proceso se leen
- * utime+stime de /proc y de gfxinfo los frames totales y los que se saltaron el vsync.
- *
- * Imprime `CPU_MEDIA=..%`, `FRAMES=..`, `JANK=..` y `VENTANA=..ms`.
+ * Coste de CPU y frames al navegar: abre la app una vez y desliza una pantalla larga sin pausa.
+ * Escribe `CPU_MEDIA`, `FRAMES`, `JANK` y `VENTANA` en logcat con la etiqueta NyxBench.
  */
 @RunWith(AndroidJUnit4::class)
 class CpuBenchmark {
