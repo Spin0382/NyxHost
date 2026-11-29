@@ -35,3 +35,8 @@ dependencies {
     implementation("androidx.test.uiautomator:uiautomator:2.3.0")
     implementation("androidx.benchmark:benchmark-macro-junit4:1.4.1")
 }
+
+baselineProfile {
+    // Necesita un dispositivo conectado con Android 13+ (BaselineProfileRule lo exige).
+    useConnectedDevices = true
+}
