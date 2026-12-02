@@ -21,6 +21,7 @@ class TerrariaInstaller(private val cacheDir: File) {
 
     /** Official dedicated server builds published by Re-Logic (newest first). */
     val releases = listOf(
+        Release("1462", "1.4.6.2"),
         Release("1458", "1.4.5.8"),
         Release("1449", "1.4.4.9"),
         Release("1436", "1.4.3.6"),
