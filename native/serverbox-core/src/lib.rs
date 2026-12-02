@@ -56,10 +56,16 @@ pub struct SpawnSpec {
 /// Spawns [spec] as a group leader (`process_group(0)`), so the whole tree dies
 /// with one `killpg`. Output lines arrive on [lines] (is_error, batch); exit once
 /// on [exit] (pid, code). Returns the pid.
+/// Everything the app hears about a process. One channel, so a line can never arrive
+/// after the exit that follows it.
+pub enum Event {
+    Lines(bool, Vec<String>),
+    Exit(i32, i32),
+}
+
 pub fn spawn_process(
     spec: SpawnSpec,
-    lines: Sender<(bool, Vec<String>)>,
-    exit: Sender<(i32, i32)>,
+    events: Sender<Event>,
 ) -> std::io::Result<i32> {
     let mut command = Command::new(&spec.argv[0]);
     command
@@ -86,11 +92,11 @@ pub fn spawn_process(
         (child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>), true),
     ] {
         let reader = BufReader::new(stream.expect("stream piped"));
-        let lines = lines.clone();
+        let events = events.clone();
         pumps.push(
             thread::Builder::new()
                 .name(format!("serverbox-pump-{pid}"))
-                .spawn(move || pump_lines(reader, is_error, lines))
+                .spawn(move || pump_lines(reader, is_error, events))
                 .expect("spawn pumper"),
         );
     }
@@ -109,7 +115,7 @@ pub fn spawn_process(
                 *proc.reaped.lock().unwrap() = Some(code);
                 proc.cond.notify_all();
             }
-            exit.send((pid, code)).ok();
+            events.send(Event::Exit(pid, code)).ok();
         })
         .expect("spawn reaper");
 
@@ -186,7 +192,7 @@ fn errno() -> i32 {
 fn pump_lines(
     mut reader: BufReader<Box<dyn Read + Send>>,
     is_error: bool,
-    lines: Sender<(bool, Vec<String>)>,
+    events: Sender<Event>,
 ) {
     let mut batch: Vec<String> = Vec::new();
     loop {
@@ -206,11 +212,11 @@ fn pump_lines(
         // Java's Reader.ready(): a burst keeps bytes in the reader buffer; once it
         // drains, flush what we hold so a lone line shows up at once.
         if batch.len() >= 64 || reader.buffer().is_empty() {
-            lines.send((is_error, std::mem::take(&mut batch))).ok();
+            events.send(Event::Lines(is_error, std::mem::take(&mut batch))).ok();
         }
     }
     if !batch.is_empty() {
-        lines.send((is_error, batch)).ok();
+        events.send(Event::Lines(is_error, batch)).ok();
     }
 }
 
@@ -241,55 +247,36 @@ pub extern "system" fn Java_com_serverbox_engine_Core_nativeStart<'local>(
         let env_pairs: Vec<(String, String)> = keys.into_iter().zip(values.into_iter()).collect();
 
         let listener = env.new_global_ref(listener)?;
-
-        let (lines_tx, lines_rx) = std::sync::mpsc::channel::<(bool, Vec<String>)>();
-        let lines_listener = listener.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<Event>();
+        // One thread for both kinds of event: two threads would race, and the exit could
+        // reach Java before the last lines the server printed.
         thread::Builder::new()
-            .name("serverbox-jni-lines".to_string())
+            .name("serverbox-jni".to_string())
             .spawn(move || {
                 let Ok(guard) = JVM.get().expect("jvm set").attach_current_thread() else {
                     return;
                 };
                 let mut env = guard;
-                while let Ok((is_error, batch)) = lines_rx.recv() {
+                while let Ok(event) = rx.recv() {
                     if SHUTTING_DOWN.load(Ordering::Relaxed) {
                         break;
                     }
                     // One failed callback (a Java exception, a full ref table) used to kill
                     // this thread, and then no console line or exit ever reached the app again.
-                    if call_on_lines(&mut env, &lines_listener, is_error, batch).is_err() {
+                    let called = match event {
+                        Event::Lines(is_error, batch) => {
+                            call_on_lines(&mut env, &listener, is_error, batch)
+                        }
+                        Event::Exit(pid, code) => call_on_exit(&mut env, &listener, pid, code),
+                    };
+                    if called.is_err() {
                         let _ = env.exception_clear();
                     }
                 }
             })
-            .expect("spawn jni lines");
+            .expect("spawn jni");
 
-        let (exit_tx, exit_rx) = std::sync::mpsc::channel::<(i32, i32)>();
-        thread::Builder::new()
-            .name("serverbox-jni-exit".to_string())
-            .spawn(move || {
-                let Ok(guard) = JVM.get().expect("jvm set").attach_current_thread() else {
-                    return;
-                };
-                let mut env = guard;
-                while let Ok((pid, code)) = exit_rx.recv() {
-                    if SHUTTING_DOWN.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    // Same as the lines thread: a single failure must not silence exits
-                    // for good, because the UI would keep showing the server as running.
-                    if call_on_exit(&mut env, &listener, pid, code).is_err() {
-                        let _ = env.exception_clear();
-                    }
-                }
-            })
-            .expect("spawn jni exit");
-
-        match spawn_process(
-            SpawnSpec { argv, work_dir, env: env_pairs },
-            lines_tx,
-            exit_tx,
-        ) {
+        match spawn_process(SpawnSpec { argv, work_dir, env: env_pairs }, tx) {
             Ok(pid) => Ok(pid),
             Err(err) => {
                 env.throw_new("java/lang/RuntimeException", &err.to_string())?;
@@ -689,63 +676,67 @@ mod tests {
 
     #[test]
     fn pumps_stdout_stderr_and_reports_exit() {
-        let (lines_tx, lines_rx) = mpsc::channel();
-        let (exit_tx, exit_rx) = mpsc::channel();
+        let (events_tx, events_rx) = mpsc::channel();
         let pid = spawn_process(
             spec("printf 'uno\\ndos\\n'; printf 'boom\\n' >&2"),
-            lines_tx,
-            exit_tx,
+            events_tx,
         )
         .unwrap();
         assert!(pid > 0);
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
+        let mut code = None;
         let deadline = Instant::now() + Duration::from_secs(10);
-        while (stdout.is_empty() || stderr.is_empty()) && Instant::now() < deadline {
-            if let Ok((is_error, batch)) = lines_rx.recv_timeout(Duration::from_millis(200)) {
-                if is_error {
-                    stderr.extend(batch);
-                } else {
-                    stdout.extend(batch);
+        while (stdout.is_empty() || stderr.is_empty() || code.is_none())
+            && Instant::now() < deadline
+        {
+            if let Ok(event) = events_rx.recv_timeout(Duration::from_millis(200)) {
+                match event {
+                    Event::Lines(is_error, batch) if is_error => stderr.extend(batch),
+                    Event::Lines(_, batch) => stdout.extend(batch),
+                    Event::Exit(_, status) => code = Some(status),
                 }
             }
         }
         assert!(stdout.contains(&"uno".to_string()));
         assert!(stdout.contains(&"dos".to_string()));
         assert!(stderr.contains(&"boom".to_string()));
-        assert_eq!(exit_rx.recv_timeout(Duration::from_secs(10)).unwrap().1, 0);
+        assert_eq!(code, Some(0));
     }
 
     #[test]
     fn stdin_reaches_the_child() {
-        let (lines_tx, lines_rx) = mpsc::channel();
-        let (exit_tx, exit_rx) = mpsc::channel();
-        let pid = spawn_process(spec("read line; printf 'eco:%s\\n' \"$line\""), lines_tx, exit_tx)
-            .unwrap();
+        let (events_tx, events_rx) = mpsc::channel();
+        let pid = spawn_process(spec("read line; printf 'eco:%s\\n' \"$line\""), events_tx).unwrap();
         assert!(write_stdin(pid, "hola mundo"));
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut seen = false;
-        while !seen && Instant::now() < deadline {
-            if let Ok((_, batch)) = lines_rx.recv_timeout(Duration::from_millis(200)) {
-                seen |= batch.iter().any(|line| line == "eco:hola mundo");
+        let mut code = None;
+        while (!seen || code.is_none()) && Instant::now() < deadline {
+            if let Ok(event) = events_rx.recv_timeout(Duration::from_millis(200)) {
+                match event {
+                    Event::Lines(_, batch) => {
+                        seen |= batch.iter().any(|line| line == "eco:hola mundo")
+                    }
+                    Event::Exit(_, status) => code = Some(status),
+                }
             }
         }
         assert!(seen, "el eco nunca llegó");
-        assert_eq!(exit_rx.recv_timeout(Duration::from_secs(10)).unwrap().1, 0);
+        assert_eq!(code, Some(0));
     }
 
     #[test]
     fn stop_kills_the_whole_group() {
-        let (lines_tx, lines_rx) = mpsc::channel();
-        let (exit_tx, exit_rx) = mpsc::channel();
+        let (events_tx, events_rx) = mpsc::channel();
         // The shell stays alive waiting for sleep, just like a run.sh wrapper.
-        let pid = spawn_process(spec("sleep 30 & echo $!; wait"), lines_tx, exit_tx).unwrap();
+        let pid = spawn_process(spec("sleep 30 & echo $!; wait"), events_tx).unwrap();
 
         let mut child: i32 = 0;
         let deadline = Instant::now() + Duration::from_secs(10);
         while child == 0 && Instant::now() < deadline {
-            if let Ok((_, batch)) = lines_rx.recv_timeout(Duration::from_millis(100)) {
+            if let Ok(Event::Lines(_, batch)) = events_rx.recv_timeout(Duration::from_millis(100)) {
                 child = batch
                     .iter()
                     .find_map(|line| line.trim().parse::<i32>().ok())
@@ -756,7 +747,12 @@ mod tests {
         assert!(std::path::Path::new(&format!("/proc/{child}")).exists());
 
         stop_process(pid);
-        let (_, code) = exit_rx.recv_timeout(Duration::from_secs(12)).unwrap();
+        let code = loop {
+            match events_rx.recv_timeout(Duration::from_secs(12)).unwrap() {
+                Event::Exit(_, status) => break status,
+                Event::Lines(..) => continue,
+            }
+        };
         assert_ne!(code, 0, "el shell no debería haber terminado limpio");
         // The child can linger as a zombie until init reaps it.
         let deadline = Instant::now() + Duration::from_secs(5);
