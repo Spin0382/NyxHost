@@ -19,9 +19,10 @@ class TerrariaInstaller(private val cacheDir: File) {
         val exeRelative: String get() = "Linux/TerrariaServer.exe"
     }
 
-    /** Official dedicated server builds published by Re-Logic (newest first). */
+    /** Official dedicated server builds published by Re-Logic (newest first).
+     *  1.4.6.x is not listed: its dedicated server needs the native GNS_Wrapper library,
+     *  shipped only for x86_64, and crashes on ARM with DllNotFoundException at startup. */
     val releases = listOf(
-        Release("1462", "1.4.6.2"),
         Release("1458", "1.4.5.8"),
         Release("1449", "1.4.4.9"),
         Release("1436", "1.4.3.6"),
