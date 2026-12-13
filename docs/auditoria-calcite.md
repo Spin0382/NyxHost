@@ -36,6 +36,17 @@ auditoría: una persona, un teléfono, pocos servidores.
    Solo hay HTTPS y chequeo de longitud/estructura, y de ahí salen ejecutables
    que corren con Mono. Fijar el SHA-256 de cada build publicado y verificarlo.
 
+> **Decisión del dueño (2026-12-13) sobre los hallazgos 2 y 3:** no fijar hashes
+> en el código. Un hash hardcodeado se rompe en silencio el día que la fuente
+> publica un reemplazo del mismo archivo, y el historial del proyecto ya sufrió
+> ese problema. Solo se acepta un digest **dinámico** publicado por la propia
+> fuente en tiempo de descarga — como el digest de la API de GitHub que ya usa
+> Pumpkin o los checksums de la API de PaperMC; para playit el digest de la API
+> de GitHub sí es viable sin hardcodear nada. Donde la fuente no publica digest
+> (Terraria), quedan HTTPS + validación estructural, y la
+> protección contra regresiones son tests de contrato que no dependen de
+> ninguna versión concreta (ver los tests añadidos en esta misma rama).
+
 4. **`McDownloaders.cached()` hace red dentro del lock** (`download/McDownloaders.kt:35`).
    El bloque que busca versiones corre bajo `synchronized`, así que una
    consulta lenta (timeout de HTTP: 120 s) bloquea todas las demás y el
@@ -51,10 +62,10 @@ auditoría: una persona, un teléfono, pocos servidores.
    `@v4` mutable) en el mismo job que restaura el keystore de firma. Fijar cada
    action a un SHA completo.
 
-7. **Lean — `scripts/` es código muerto.** `scripts/mc.py` (3,6k líneas) y
-   `scripts/terraria_script_termux.sh` (1,9k) no tienen ninguna referencia en
-   la app, docs o build: son los prototipos de Termux que la app reemplazó.
-   Borrarlos, o declarar en el README que se mantienen para usuarios de Termux.
+7. **Lean — `scripts/` era código muerto** (borrado en esta misma rama).
+   `scripts/mc.py` (3,6k líneas) y `scripts/terraria_script_termux.sh` (1,9k)
+   no tenían ninguna referencia en la app, docs o build: eran los prototipos
+   de Termux que la app reemplazó.
 
 8. **Lean — `CONTRIBUTING.md` quedó desactualizado.** El árbol de paquetes lista
    `engine/ProcessTree.kt` (no existe; hoy están `OrphanTracker.kt` y el core

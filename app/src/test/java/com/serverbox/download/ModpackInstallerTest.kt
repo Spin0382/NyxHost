@@ -68,6 +68,19 @@ class ModpackInstallerTest {
         assertEquals(ServerFlavor.NEOFORGE, neo.flavor)
     }
 
+    @Test
+    fun `future minecraft versions parse without a hardcoded allowlist`() {
+        val plan = ModpackInstaller.parseIndex(
+            """{"name":"F","dependencies":{"minecraft":"99.1","fabric-loader":"9.9"},"files":[""" +
+                """{"path":"mods/bar-99.1.jar","downloads":["https://x/bar.jar"],"hashes":{"sha1":"zzz"},"env":{}}]}""",
+            File("/tmp/p.mrpack"),
+            "p",
+        )
+        assertEquals("99.1", plan.mcVersion)
+        assertEquals(ServerFlavor.FABRIC, plan.flavor)
+        assertEquals(listOf("mods/bar-99.1.jar"), plan.files.map { it.path })
+    }
+
     @Test(expected = IllegalStateException::class)
     fun `quilt packs are rejected with a clear message`() {
         ModpackInstaller.parseIndex(

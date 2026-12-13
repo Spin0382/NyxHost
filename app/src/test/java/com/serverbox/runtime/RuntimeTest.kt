@@ -471,4 +471,47 @@ class TerrariaInstallerTest {
         assertTrue("contenido fuera de Linux/ se ignora", !File(serverDir, "changelog.txt").exists())
         assertTrue("isInstalled detecta el build extraído", installer.isInstalled(serverDir, "1458"))
     }
+
+    @Test
+    fun `catalogue is newest first and unknown builds fall back to latest`() {
+        val installer = TerrariaInstaller(File(tmp.root, "cache"))
+        val builds = installer.releases.map { it.build.toInt() }
+        assertTrue("el catálogo va de más nuevo a más viejo", builds.zipWithNext().all { (newer, older) -> newer > older })
+
+        // A build this app has never seen must resolve to the latest known release,
+        // and its zip name/URL must follow from that build — never from a literal.
+        val resolved = installer.release("99999")
+        assertEquals(installer.releases.first(), resolved)
+        assertEquals("terraria-server-${resolved.build}.zip", resolved.zipName)
+        assertTrue(resolved.zipUrl.endsWith(resolved.zipName))
+    }
+
+    @Test
+    fun `extracts whatever build the catalogue resolves and skips escapes`() {
+        val cache = File(tmp.root, "cache").apply { mkdirs() }
+        val installer = TerrariaInstaller(cache)
+        // The fixture takes its build number from the catalogue, so adding a new
+        // Terraria release to the list cannot silently stale-date this test.
+        val build = installer.releases.first().build
+        val zip = File(cache, "terraria-server-$build.zip")
+        ZipOutputStream(zip.outputStream()).use { out ->
+            fun write(name: String, content: String) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(content.toByteArray())
+                out.closeEntry()
+            }
+            write("$build/Linux/TerrariaServer.exe", "stub")
+            write("$build/Linux/sub/keep.txt", "keep")
+            write("$build/Linux/../evil.txt", "escape")
+        }
+
+        val serverDir = File(tmp.root, "server")
+        // Unknown build on purpose: resolution must fall back to the catalogue's latest.
+        installer.installInto(serverDir, "99999") { _, _ -> }
+
+        assertTrue(File(serverDir, "Linux/TerrariaServer.exe").isFile)
+        assertTrue(File(serverDir, "Linux/sub/keep.txt").isFile)
+        assertTrue("una entrada con .. nunca sale del directorio", !File(tmp.root, "evil.txt").exists())
+        assertTrue("isInstalled acepta el mismo build desconocido", installer.isInstalled(serverDir, "99999"))
+    }
 }
