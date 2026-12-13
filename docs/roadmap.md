@@ -9,9 +9,9 @@ What is done and what is still missing.
 - Full Minecraft flavour set: Purpur, Vanilla, Fabric, Folia, Forge, NeoForge and
   Pumpkin, with a version picker.
 - Remote play outside the local network through the playit.gg tunnel.
-- Rust backend, in part: see [rust-migration-plan.md](rust-migration-plan.md) for
-  which pieces moved to the Rust core (`native/serverbox-core`) and which stayed in
-  Kotlin.
+- Rust core (`native/serverbox-core`) for the server index, downloads, process
+  supervision, .deb extraction and tunnel parsing; the rest stayed in Kotlin by
+  design. See [rust-core.md](rust-core.md).
 
 ## Not yet
 

@@ -88,7 +88,7 @@ app/src/main/java/com/serverbox/
 
 The Rust core lives in `native/serverbox-core` and is built with cargo. Kotlin keeps
 the facades (`Core`, `ServerRepository`, `Http`, `DebExtractor`) and all UI-facing
-logic. See `docs/rust-migration-plan.md` for what moved and what stayed, and why.
+logic. See `docs/rust-core.md` for the final split and why it looks that way.
 
 Startup flow:
 

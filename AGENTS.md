@@ -12,7 +12,7 @@ Starting points for an agent working in this repo:
   are in `docs/`.
 - Tests in `app/src/test/` are pure JVM, no Robolectric:
   `./gradlew :app:testDebugUnitTest`.
-- The Rust backend rewrite proposal is in `docs/rust-migration-plan.md`. Read it
-  before starting any phase.
+- The Rust core migration is finished. The final Rust/Kotlin split is recorded in
+  `docs/rust-core.md`. Read it before moving code between the two sides.
 - Code style: Jetpack Compose UI, no DI framework and no navigation library.
   Navigation is state-driven in `ui/AppRoot.kt`.
