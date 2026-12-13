@@ -1,84 +1,96 @@
-# Plan: reescritura del backend en Rust (UI en Compose se conserva)
+# Plan: rewriting the backend in Rust (the Compose UI stays)
 
-Petición: *"¿qué tal ves reescribir todo el código en Rust? (excepto la interfaz, ahí sí conservar Compose)"*
+Original request: *"¿qué tal ves reescribir todo el código en Rust? (excepto la interfaz, ahí sí conservar Compose)"*
 
-## 1. Veredicto
+Status today: the cut-down path described in section 5 won. Phases 3 to 6 landed
+with the cuts noted there. The download catalogues, `Engines`, `JvmLocator`,
+`ConsoleStore`, `RuntimeInstaller`, `TerrariaInstaller` and most of the tunnel
+manager stayed in Kotlin. What follows is the plan as written, with the shipped
+status marked per phase.
 
-**Factible, pero el beneficio real es más estrecho de lo que parece.** El proyecto tiene
-~13.600 LOC de Kotlin (12.055 en main + 1.538 de tests); la lógica no-UI migrable son ~4.100 LOC
-en 6 paquetes (data, download, engine, model, runtime, tunnel), más 12 suites de test
-JVM puro (~1.550 LOC). Lo que se queda en Kotlin (UI Compose + AppViewModel + screens,
-ServerService, ModrinthIcons, MainActivity y ServerBoxApp) son ~7.900 LOC.
+## 1. Verdict
 
-Rust gana claramente en un sitio: **control de procesos**. Hoy `ProcessHost` necesita un
-wrapper de shell (`echo $$ > pidfile; exec …`) + caminar `/proc` para matar el árbol,
-porque Android no expone `Process.pid()`. En Rust, un `pre_exec(setsid)` da un grupo de
-procesos y `killpg(SIGTERM/SIGKILL)` mata el árbol completo sin `/proc`, sin pidfiles y sin
-el directorio `<filesDir>/run`. Ese es el 80 % del beneficio por el 15 % del coste.
+**Feasible, but the real benefit is narrower than it looks.** When this plan was
+written, the project had about 13,600 lines of Kotlin (12,055 in main plus 1,538 in
+tests). The migratable non-UI logic was roughly 4,100 lines across 6 packages (data,
+download, engine, model, runtime, tunnel), plus 12 pure-JVM test suites (about 1,550
+lines). What stays in Kotlin (Compose UI + AppViewModel + screens, ServerService,
+ModrinthIcons, MainActivity and ServerBoxApp) was about 7,900 lines.
 
-El resto (HTTP, descargas, .deb, zip, JSON, ring-buffer de consola) ya funciona bien en
-Kotlin y su reescritura es trabajo de paridad, no de mejora. Se recomienda decidir entre:
+Rust clearly wins in one place: **process control**. At the time, `ProcessHost`
+needed a shell wrapper (`echo $$ > pidfile; exec …`) plus a walk over `/proc` to kill
+the tree, because Android does not expose `Process.pid()`. In Rust, a
+`pre_exec(setsid)` gives a process group and `killpg(SIGTERM/SIGKILL)` kills the
+whole tree with no `/proc`, no pidfiles and no `<filesDir>/run` directory. That was
+80% of the benefit for 15% of the cost, and section 5 shows it is what actually
+shipped.
 
-- **Opción A — reescritura completa** (este plan, fases 0-8): ~6-10 sesiones de trabajo.
-- **Opción B — solo `engine/` en Rust** (ProcessHost + Engines + JvmLocator): 1-2 sesiones,
-  mismo win de control de procesos, cero riesgo de paridad en descargas/runtime.
+The rest (HTTP, downloads, .deb unpacking, zip, JSON, the console ring buffer)
+already worked well in Kotlin, so rewriting it was parity work rather than an
+improvement. The plan weighed two options:
 
-## 2. Qué NO puede irse a Rust (se queda en Kotlin/Android)
+- **Option A, full rewrite** (this plan, phases 0-8): about 6-10 work sessions.
+- **Option B, `engine/` only in Rust** (ProcessHost + Engines + JvmLocator): 1-2
+  sessions, same process-control win, no parity risk in downloads or runtime.
 
-| Código | Motivo |
+## 2. What cannot move to Rust (stays in Kotlin/Android)
+
+| Code | Reason |
 |---|---|
-| `ui/**` + `MainActivity` + `ui/theme/**` | Compose, se conserva íntegro (petición explícita) |
-| `service/ServerService.kt` | Service foreground, notificación, wake lock: APIs de Android |
-| `ui/AppViewModel.kt` (SAF) | `ContentResolver.openInputStream(uri)` / `OpenableColumns` |
-| `download/ModrinthIcons.kt` | `BitmapFactory` + `LruCache` + `ImageBitmap` de Compose |
-| `MainActivity` (permisos) | `ActivityResultContracts` |
-| prefs de `setup` | `SharedPreferences` (o se mueve a un JSON gestionado por Rust, opcional) |
+| `ui/**` + `MainActivity` + `ui/theme/**` | Compose, kept whole (explicit request) |
+| `service/ServerService.kt` | Foreground service, notification, wake lock: Android APIs |
+| `ui/AppViewModel.kt` (SAF) | `ContentResolver.openFileDescriptor(uri)` / `OpenableColumns`; the copy itself moved to Rust (`importFromFd`) |
+| `download/ModrinthIcons.kt` | `BitmapFactory` + `LruCache` + Compose `ImageBitmap` |
+| `MainActivity` (permissions) | `ActivityResultContracts` |
+| `setup` prefs | `SharedPreferences` (or a Rust-managed JSON, optional) |
 
-Rust recibe **rutas** (`filesDir/servers`, `filesDir/prefix`, `filesDir/cache`, …) pasadas
-desde Kotlin en el arranque: Android sigue decidiendo el almacenamiento.
+Rust receives **paths** (`filesDir/servers`, `filesDir/prefix`, `filesDir/cache`, …)
+passed from Kotlin at startup. Android still owns storage.
 
-## 3. Arquitectura propuesta
+## 3. Proposed architecture
 
 ```
-app/ (Kotlin, Compose — sin cambios de nombres)
- └── facades Kotlin con las MISMAS firmas que hoy:
+app/ (Kotlin, Compose, names unchanged)
+ └── Kotlin facades with the SAME signatures as before:
      ServerRepository, ConsoleStore, ProcessHost, Engines, RuntimeInstaller,
      TerrariaInstaller, McDownloaders, Modrinth, ModpackInstaller, PlayitManager
-            │  JNI (jni crate, bindings escritos a mano)
+            │  JNI (jni crate, hand-written bindings)
             ▼
-core/ (crate Rust, cdylib "serverbox_core")
+core/ (Rust crate, cdylib "serverbox_core")
      model · repository · console · http · downloaders · modrinth · modpack
      runtime (termux-repo, deb, elf→compile-time, terraria) · engine · tunnel
 ```
 
-Claves de diseño:
+Design points from the plan:
 
-- **Facades con nombres idénticos**: la UI y `AppViewModel` no cambian. El facade delega
-  en `external fun`. Se puede migrar módulo a módulo manteniendo la app compilando.
-- **JNI a mano, no UniFFI**: UniFFI-Kotlin exige JNA (~1,5 MB/ABI y reflexión por llamada),
-  incompatible con la obsesión de tamaño del proyecto (R8 full mode). El backend JNI-only
-  de UniFFI (`uniffi-bindgen-kotlin-jni`) sigue siendo experimental ("use at your own risk",
-  mozilla/uniffi-rs #2911) y, además, sus funciones Java 9 exigen minSdk 28 mientras el
-  proyecto usa minSdk 26. Contrato estrecho: JSON (serde,
-  `rename_all = "camelCase"`) para `ServerConfig` (llamadas raras), arrays de bytes/strings
-  directos para consola (camino caliente).
-- **Flujos**: Rust no emite `StateFlow`. La consola ya es pull (`version()` + `snapshot()`),
-  ideal para FFI: Rust hace callback *coalescido* de "cambió la versión N" y Kotlin bumpa su
-  `MutableStateFlow<Long>` y lee el snapshot en el frame, igual que hoy. `running` y
-  `busy` igual (callback → `MutableStateFlow<Map<String,Boolean>>`).
-- **Pánico no cruza la frontera**: `catch_unwind` en todo `#[no_mangle] pub extern "C"`,
-  devolviendo error tipado al facade.
-- **`targetSdk = 28` se mantiene**: el motivo (exec de runtimes en el data dir) no cambia;
-  Rust también hace `exec` de java/mono/pumpkin desde ahí.
-- **ABI**: `arm64-v8a` + `armeabi-v7a` (+ `x86_64` solo para emulador). Hoy el proyecto no
-  tiene `abiFilters` ni libs nativas, así que esto es una decisión nueva del plan, no un
-  hecho actual. `Elf.aptArch` desaparece: `std::env::consts::ARCH` en tiempo de compilación,
-  y cada `.so` ya es por-ABI (ojo: Elf.kt no se elimina entero, ver fase 4).
+- **Facades with identical names**: the UI and `AppViewModel` do not change. A facade
+  delegates to an `external fun`, so modules can migrate one by one while the app
+  keeps compiling.
+- **Hand-written JNI, not UniFFI**: UniFFI-Kotlin requires JNA (about 1.5 MB per
+  ABI, reflection per call), which fights the project's size obsession (R8 full
+  mode). UniFFI's JNI-only Kotlin backend was still experimental at the time
+  ("use at your own risk", mozilla/uniffi-rs #2911), and its Java 9 functions
+  require minSdk 28 while the project uses minSdk 26. Narrow contract instead:
+  JSON (`serde`, `rename_all = "camelCase"`) for `ServerConfig` (rare calls),
+  direct byte/string arrays for the console (hot path).
+- **Flows**: Rust does not emit `StateFlow`. The console was already pull-based
+  (`version()` + `snapshot()`), which suits FFI well: Rust reports coalesced line
+  batches through a listener callback, and Kotlin mirrors them into its own maps
+  and state flows. That is how `ProcessHost` works today.
+- **Panics do not cross the boundary**: `catch_unwind` at every
+  `#[no_mangle] pub extern "C"` entry point, returning a typed error to the facade.
+- **`targetSdk = 28` stays**: the reason (exec of runtimes from the data dir) does
+  not change. Rust also execs java/mono/pumpkin from there.
+- **ABI**: `arm64-v8a` + `armeabi-v7a` (plus `x86_64` for the emulator only). At
+  plan time the project had no `abiFilters` and no native libs, so this was a new
+  decision, not an existing fact. `Elf.aptArch` would disappear in favour of
+  `std::env::consts::ARCH` at compile time, with one `.so` per ABI (note: `Elf.kt`
+  was not deleted whole, see phase 4).
 
-## 4. Contrato FFI (borrador)
+## 4. FFI contract (draft as proposed)
 
 ```kotlin
-// Kotlin (facade, mismo paquete com.serverbox.*)
+// Kotlin (facade, same com.serverbox.* packages)
 object Core {
     @JvmStatic private external fun nativeInit(serversDir: String, prefixDir: String,
         cacheDir: String, runDir: String, playitDir: String)
@@ -90,160 +102,193 @@ object Core {
     external fun runningIds(): Array<String>
     external fun sendCommand(id: String, cmd: String)
     external fun consoleVersion(id: String): Long
-    external fun consoleSnapshot(id: String): Array<ConsoleLineDto>  // primitivos planos
+    external fun consoleSnapshot(id: String): Array<ConsoleLineDto>  // flat primitives
     external fun clearConsole(id: String)
     external fun installRuntime(kind: String, mcVersion: String, cb: ProgressListener)
     external fun installServerFlavor(flavor: String, mcVersion: String, dir: String, cb: ProgressListener)
-    external fun importFromFd(id: String, relDir: String, fd: Int)   // SAF: Kotlin abre el fd
+    external fun importFromFd(id: String, relDir: String, fd: Int)   // SAF: Kotlin opens the fd
     external fun searchModrinth(query: String, type: String): String
     external fun tunnelStart(id: String, port: Int); external fun tunnelStop()
     external fun tunnelState(): String
-    fun setListeners(running: RunningListener, console: ConsoleListener)  // callbacks JNI
+    fun setListeners(running: RunningListener, console: ConsoleListener)  // JNI callbacks
 }
 ```
 
-Rust: `jni` crate, un objeto `Core` global tras `nativeInit` (`once_cell`), `tokio` runtime
-multi-thread para proceso/HTTP, callbacks JNI guardando `JavaVM` + `GlobalRef`.
+The shipped `Core` (`engine/Core.kt`) differs from this draft in shape, though not
+in spirit: opaque per-instance repo handles (`nativeRepoOpen`/`List`/`StageSave`/
+`Flush`/`Delete`), `nativeStart(argv, workDir, env)` returning a pid with a
+`Listener` for output lines and exit, `nativeWriteStdin`, `nativeStop`,
+`nativeHttpGet`/`GetBytes`/`Download` with a progress callback,
+`nativeDebExtract`, `nativePlayitAddress` and `nativeImportFd`. There is no global
+`nativeInit`, no console snapshot API (the Kotlin `ConsoleStore` stayed) and no
+process or tunnel management in Rust beyond the pieces listed in section 5.
 
-## 5. Fases
+Rust side as planned: the `jni` crate, a global `Core` object behind `nativeInit`
+(`once_cell`), a multi-thread `tokio` runtime for process/HTTP, and JNI callbacks
+keeping `JavaVM` + `GlobalRef`. In the shipped core, the process spawn and HTTP
+work run on plain Rust threads instead.
 
-**Fase 0 — toolchain (1 sesión)**
-NDK r26+, `cargo-ndk`, tarea Gradle `cargoBuild` → `app/src/main/jniLibs/<abi>/libserverbox_core.so`,
-`ndk { abiFilters }`, `cargo test` en CI, `System.loadLibrary` en `ServerBoxApp`,
-reglas R8 `-keep` para la clase JNI y los listeners, enlace con
-`-Wl,-z,max-page-size=16384` (16 KB pages, a prueba de futuro).
+## 5. Phases
 
-**Fase 1 — congelar el contrato + facades (1 sesión)**
-Escribir `Core.kt` y el esqueleto Rust con el contrato de arriba; los facades delegan aún en
-el código Kotlin actual (modo dual). Nada visible cambia; ya hay `.so` cargando.
+**Phase 0, toolchain (1 session, done)**
+NDK r26+, `cargo-ndk` was considered but the build ended up driving `cargo` directly
+from Gradle tasks (`buildCoreHostLib` for the host lib used by JVM tests,
+`cargoBuildCore` for the per-ABI `.so` files in `jniLibs`), with
+`-Wl,-z,max-page-size=16384` (16 KB pages). CI installs the pinned NDK and the three
+Rust Android targets, then runs tests, `cargoBuildCore` and both assemble tasks.
+R8 keep rules for the JNI class and listeners live in `app/proguard-rules.pro`.
 
-**Fase 2 — datos puros (1 sesión)**
-`model/ServerConfig.kt` → serde (camelCase, enums idénticos, `ignoreUnknownKeys`).
-`data/ServerRepository.kt` → índice JSON **byte-idéntico**, write-then-rename, `.bak`/
-`.corrupt` recovery, walkdir para `dirSizeBytes`, no seguir symlinks al borrar.
-`data/ConsoleStore.kt` → ring-buffer por servidor (mismos límites: 2000 líneas /
-16 KB por línea / 1,5 M caracteres) con callback de versión.
-`data/AddonFiles.kt`, `ui/Formatting.kt` (la parte no-Compose).
-Tests: `ServerRepositoryTest`, `ConsoleStoreTest` → `#[cfg(test)]`.
+**Phase 1, freeze the contract + facades (1 session, done)**
+`Core.kt` and the Rust skeleton landed with the shipped API described above. Facades
+kept their signatures, so the UI did not change.
 
-**Fase 3 — red y descargas (hecha, con corte)**
-`Http.kt` → kernel Rust (`native/serverbox-core/src/http.rs`, `ureq` + rustls +
-webpki-roots, sin OpenSSL): mismos timeouts (20 s/120 s), User-Agent `NyxHost/0.1`,
-reintento de `get`/`getBytes` (2 intentos, 250 ms, solo 5xx/429), `Range`/resume,
-validación de `Content-Range`, `expectedSize` y hash (SHA-256/SHA-1/SHA-512/MD5), y
-progreso por porcentaje entero. `Http.kt` queda en 40 líneas de fachada JNI.
-**Los catálogos no se mueven** (`McDownloaders`, `Modrinth`, `ModpackInstaller`,
-`ModrinthIcons`): son parseo de JSON y construcción de URLs sobre los bytes que ya
-devuelve Rust, sin IO propio; moverlos es paridad con el riesgo nº1 del plan y sin
-ganancia. Sus tests siguen verdes sin cambios.
-Tests: kernel con servidor HTTP local (resume con 206, hash, truncado, skip de red),
-`HttpTest` (2) contra la fachada, 19 Rust + 80 JVM.
+**Phase 2, pure data (done, except the console)**
+`model/ServerConfig.kt` gained its serde mirror in `native/serverbox-core/src/model.rs`
+(same enum names, `ignoreUnknownKeys` on the Kotlin side).
+`data/ServerRepository.kt` became a facade over the Rust JSON index: byte-identical
+format, write-then-rename, `.bak`/`.corrupt` recovery, symlink-safe directory
+deletion. `data/ConsoleStore.kt` did **not** move: it stayed a Kotlin ring buffer
+(same limits: 2000 lines / 16 KB per line / 1.5M chars, pull-based `version()` +
+`snapshot()`). `data/AddonFiles.kt` and the non-Compose part of `ui/Formatting.kt`
+also stayed Kotlin. Tests: `ServerRepositoryTest` and `ConsoleStoreTest` still run
+on the JVM against the facades.
 
-**Fase 4 — runtimes (corte: solo la extracción de .deb)**
-`DebExtractor.kt` → `native/serverbox-core/src/deb.rs`: `ar` a mano, `tar` crate,
-`xz2` (liblzma estático) y `flate2`. Mapea `data/data/com.termux/files/` al prefix,
-repunta los symlinks absolutos de Termux, reemplaza symlinks colgantes en vez de
-fallar, y descarta cualquier entrada que escape del prefix. `DebExtractor.kt` queda
-en 4 líneas; `org.tukaani:xz` pasa a `testImplementation` (los tests siguen
-construyendo .deb reales).
-**Se quedan en Kotlin**: `TermuxRepo` (parseo del índice apt, sin IO propio),
-`TerrariaInstaller` (`java.util.zip` del stdlib, una vez por instalación, sin
-dependencia que quitar), `RuntimeInstaller` (orquesta progreso, `.incomplete` y
-chmod) y `Elf.kt` (lo necesitan `PlayitManager` y la validación de ELF descargados).
-Tests: 3 nuevos en Rust (extracción, symlink colgante, traversal); el de `resolve`
-se mudó de Kotlin a Rust.
+**Phase 3, network and downloads (done, with a cut)**
+`Http.kt` became a facade over a Rust kernel (`native/serverbox-core/src/http.rs`,
+`ureq` + rustls + webpki roots, no OpenSSL): same timeouts (20 s connect / 120 s
+read), User-Agent `NyxHost/0.1`, retry of `get`/`getBytes` (2 attempts, 250 ms, only
+5xx/429), `Range` resume, `Content-Range` validation, `expectedSize` and hash checks
+(SHA-256/SHA-1/SHA-512/MD5), and integer-percent progress. The current `Http.kt`
+facade is 34 lines.
+**The catalogues did not move** (`McDownloaders`, `Modrinth`, `ModpackInstaller`,
+`ModrinthIcons`). They parse JSON and build URLs over the bytes Rust already
+returns, with no IO of their own. Moving them would be parity work carrying the
+plan's top risk, for no gain. Their tests stayed green unchanged.
+Tests: the Rust kernel has its own suite (resume with 206, hash, truncation,
+network-skip cases in `http.rs`), `HttpTest` covers the facade, and the catalogue
+tests stayed on the JVM.
 
-**Fase 5 — motor (hecha: procesos; Engines/JvmLocator se quedan en Kotlin)**
-`Engines.kt` (eula/properties/toml idempotentes, `LaunchSpec`),
-`JvmLocator.kt`, y `ProcessHost`+`ProcessTree` **rediseñados**:
-`Command::pre_exec(setsid)` → grupo de proceso; parada = `killpg(SIGTERM)`, espera 5 s,
-`killpg(SIGKILL)`. Se elimina el wrapper de shell, los pidfiles y `<filesDir>/run`.
-stdin con cola acotada (64) y stdout/stderr con batching (64 líneas) como hoy.
-Tests: `EnginesTest` (18), `ProcessHostTest`, `ProcessTreeTest` (este desaparece).
+**Phase 4, runtimes (cut: .deb extraction only)**
+`DebExtractor.kt` became a shim over `native/serverbox-core/src/deb.rs`: hand-written
+`ar` parsing, the `tar` crate, `xz2` (static liblzma) and `flate2`. It maps
+`data/data/com.termux/files/` onto the prefix, repoints absolute Termux symlinks,
+replaces dangling symlinks instead of failing, and drops any entry that escapes the
+prefix. `DebExtractor.kt` is 11 lines today. `org.tukaani:xz` moved to
+`testImplementation`, because only the tests still build synthetic `.deb` files.
+**Stayed in Kotlin**: `TermuxRepo` (apt index parsing, no IO of its own),
+`TerrariaInstaller` (`java.util.zip` from the standard library, once per install),
+`RuntimeInstaller` (progress orchestration, `.incomplete` marker, chmod) and
+`Elf.kt` (still needed by `PlayitManager` and by ELF validation of downloaded
+binaries).
+Tests: three new Rust tests (extraction, dangling symlink, path traversal). The
+`resolve` path test moved from Kotlin to Rust with the code.
 
-**Fase 6 — túnel (corte: solo el parseo)**
-`PlayitStatus.kt` → `native/serverbox-core/src/playit.rs`: escáner a mano (el crate
-`regex` costaría ~300 KB por ABI) con las mismas reglas que la regex de Kotlin, orden
-de aparición incluido, hosts excluidos y puerto opcional. Verificado con una cuenta
-real en el dispositivo: la dirección pública sigue saliendo (`*.tun.ply.gg:6047`).
-**`PlayitManager` se queda en Kotlin** (672 líneas): es la máquina de estados que
-alimenta Compose, guarda el secreto en prefs y encadena claim/provisioning sobre un
-servicio externo. No hace trabajo que Rust acelere y moverla pondría en riesgo un
-túnel que funciona; la supervisión del proceso ya es Rust desde la fase 5.
-`PollPolicy` también se queda: 15 líneas de aritmética, y moverla obligaría a
-duplicar sus constantes en los dos lados.
-Tests: 4 nuevos en Rust; `PlayitStatusTest` (4) los ejercita por JNI sin cambios.
+**Phase 5, engine (done: processes; Engines/JvmLocator stayed in Kotlin)**
+`Engines.kt` (idempotent eula/properties/toml writes, `LaunchSpec`) and
+`JvmLocator.kt` stayed Kotlin. `ProcessHost` was redesigned around the Rust core:
+`setsid` process group at spawn, stop is `killpg(SIGTERM)`, 5 s grace, then
+`killpg(SIGKILL)`. The shell wrapper, pidfiles and `<filesDir>/run` are gone, and
+`ProcessTree.kt` was deleted. It is replaced by `OrphanTracker` (pid + kernel start
+time in `<filesDir>/run.pids`, reaped once at startup). Stdin keeps a bounded queue
+(64 commands); stdout/stderr arrive batched through the listener callback.
+Tests: `EnginesTest`, `ProcessHostTest` and `OrphanTrackerTest`. There is no
+`ProcessTreeTest` anymore because there is no `ProcessTree`.
 
-**Fase 7 — pegamento Service/UI (1 sesión)**
-`ServerService` observa el `running` de Rust; `AppViewModel` cambia solo los 3 puntos SAF
-(`openFileDescriptor` → `detachFd()` → `importFromFd`); `InstallProgress` consume el
-callback de progreso. El resto del ViewModel queda igual.
+**Phase 6, tunnel (cut: parsing only)**
+`PlayitStatus.kt` became a facade over `native/serverbox-core/src/playit.rs`: a
+hand-written scanner (the `regex` crate would cost about 300 KB per ABI) with the
+same rules as the old Kotlin regex, occurrence order included, excluded hosts and
+optional port. Verified with a real account on the device: the public address
+still comes out (`*.tun.ply.gg:6047`).
+**`PlayitManager` stayed in Kotlin** (672 lines). It is the state machine that feeds
+Compose, keeps its secret in prefs and chains claim/provisioning over an external
+service. Nothing in it is sped up by Rust, and moving it would put a working tunnel
+at risk. Process supervision has been Rust since phase 5.
+`PollPolicy` also stayed: 15 lines of arithmetic, and moving it would duplicate its
+constants on both sides.
+Tests: four new Rust cases; `PlayitStatusTest` exercises them through JNI unchanged.
 
-**Fase 8 — corte y limpieza (1 sesión)**
-Borrar el código Kotlin migrado, `org.tukaani:xz` fuera, re-generar baseline profile,
-medir: tamaño APK, arranque en frío (Macrobenchmark), RSS con servidor Paper arrancado.
-Criterio de aceptación: paridad byte-idéntica de `servers.json`, mismos mensajes de consola,
-mismos tiempos de parada, y `assembleRelease` + `testDebugUnitTest` (los que queden) en verde.
+**Phase 7, Service/UI glue (partially done)**
+`ServerService` still observes the Kotlin `ProcessHost` running state, not Rust
+directly. `AppViewModel` changed at the SAF point only: it opens the descriptor,
+detaches the fd and hands it to `nativeImportFd`, so the copy runs in the Rust core
+(`native/serverbox-core/src/import.rs`) and bytes never touch a Java buffer. Download
+progress already arrives through the Rust progress callback (`Core.Progress`).
+The rest of the ViewModel is unchanged.
 
-**Medido el 29/11 en el Redmi 9A (Android 10, armv7, 2 GB), release firmado por
-CI, mismo equipo ocioso, mismo modo de compilación (`speed-profile`) y los dos APKs
-corridos en la misma sesión:**
+**Phase 8, cut and cleanup (partially done; measurements below)**
+Migrated Kotlin code was deleted module by module as each phase landed, `xz` is
+test-only, and `ProcessTree` is gone. Regenerating the baseline profile and measuring
+APK size, cold start (Macrobenchmark) and RSS with a Paper server running remains
+worth doing whenever the native core changes size. Acceptance criteria from the
+plan: byte-identical `servers.json`, same console messages, same stop times, and
+`assembleRelease` + `testDebugUnitTest` green.
 
-| Métrica | v0.1.0 (antes) | ahora |
+**Measured on 29/11 on the Redmi 9A (Android 10, armv7, 2 GB), CI-signed release,
+same idle device, same compile mode (`speed-profile`), both APKs run in the same
+session:**
+
+| Metric | v0.1.0 (before) | now |
 |---|---|---|
-| APK | 2,12 MB | 9,17 MB |
-| Arranque en frío (`am start -W`) | 479 ms (470-480) | 479 ms (476-480) |
-| PSS en reposo | 42,6-43,8 MB | 42,7-43,9 MB |
+| APK | 2.12 MB | 9.17 MB |
+| Cold start (`am start -W`) | 479 ms (470-480) | 479 ms (476-480) |
+| Idle PSS | 42.6-43.8 MB | 42.7-43.9 MB |
 
-Conclusiones que se sostienen: el único coste real y medible es el APK, que crece por
-`ring` (TLS), `liblzma` (xz) y el resto del árbol de `ureq`, unos 1,7-2,9 MB por ABI;
-`strip` + `lto` + `codegen-units = 1` ya recortaron 617 KB. Arranque y memoria quedan
-igual que antes de la migración.
+What held up: the only real, measurable cost is the APK, which grows because of
+`ring` (TLS), `liblzma` (xz) and the rest of the `ureq` tree, roughly 1.7-2.9 MB per
+ABI. `strip` + `lto` + `codegen-units = 1` already cut 617 KB. Startup and memory
+stayed the same as before the migration.
 
-Medido también: el baseline profile es neutro en este equipo (`verify` 478 ms contra
-`speed-profile` 483 ms, cinco corridas cada uno) y la compilación AOT completa es
-peor (557 ms). Regenerarlo sigue teniendo sentido como mantenimiento, no como mejora.
+Also measured: the baseline profile is neutral on this device (`verify` 478 ms vs
+`speed-profile` 483 ms, five runs each), and a full AOT compile is worse (557 ms).
+Regenerating it is maintenance, not an improvement.
 
-Cifras anteriores de este documento (935-986 ms y PSS 57 MB) se midieron con el
-teléfono ocupado instalando runtimes y servidores, y no eran comparables.
+Earlier figures in this document (935-986 ms and 57 MB PSS) were measured with the
+phone busy installing runtimes and servers, so they were not comparable.
 
-**CPU y frames navegando** (`CpuBenchmark`: abre la app una vez y desliza 12 s sin pausa,
-UiAutomator dentro del test; CPU de `/proc/<pid>/stat`, frames y jank de `gfxinfo`):
+**CPU and frames while navigating** (`CpuBenchmark`: opens the app once and scrolls
+for 12 s without pause, UiAutomator inside the test; CPU from `/proc/<pid>/stat`,
+frames and jank from `gfxinfo`):
 
-| Build | CPU de un núcleo | Frames (12,5 s) | Jank |
+| Build | CPU of one core | Frames (12.5 s) | Jank |
 |---|---|---|---|
-| v0.1.0 | 41,6 % y 41,4 % | 744 y 738 | 572 y 462 |
-| actual | 41,2 % y 57,4 % | 767 y 758 | 198 y 0 |
+| v0.1.0 | 41.6% and 41.4% | 744 and 738 | 572 and 462 |
+| current | 41.2% and 57.4% | 767 and 758 | 198 and 0 |
 
-Lo que se sostiene: el CPU por frame al navegar es el mismo (~41 % de un núcleo) y las dos
-versiones mantienen unos 60 fps. El contador de jank no sirve para comparar: el mismo build
-dio 198 y 0 en dos pasadas, así que depende de lo que la lista esté cargando en ese momento.
+What held up: CPU per frame while navigating is the same (about 41% of one core) and
+both versions hold about 60 fps. The jank counter is useless for comparison: the
+same build read 198 and 0 on two passes, so it depends on whatever the list happens
+to be loading at the time.
 
+## 6. Risks
 
-## 6. Riesgos
+1. **Download parity** (8 flavours x versions): the biggest risk. Mitigation in the
+   plan was the dual phase, with facades able to pick an implementation per module.
+2. **JNA/UniFFI** avoided on purpose. Hand-written JNI is more code, with no extra
+   dependencies.
+3. **Debugging** gets harder: `tracing` + `liblog`/logcat from Rust from day one.
+4. The **baseline profile** does not cover Rust code. Cold start depends on the
+   `dlopen`, which is cheap (mmap). Measure, do not assume.
+5. **CI** needs the NDK and cargo, which adds build minutes.
+6. **Maintenance cost**: every future feature that touches the backend touches two
+   languages.
 
-1. **Paridad de descargas** (8 sabores × versiones): el mayor riesgo. Mitigar con la fase
-   dual: el facade puede elegir implementación por módulo hasta validar.
-2. **JNA/UniFFI** evitado a propósito; el JNI a mano es más código pero sin dependencias.
-3. **Debug** más duro: `tracing` + `liblog`/logcat desde Rust desde el día 1.
-4. **Baseline profile** no cubre código Rust; el arranque en frío depende del `dlopen`,
-   que es barato (mmap). Medir, no asumir.
-5. **CI**: necesita NDK y cargo; añade minutos de build.
-6. **Coste de mantenimiento**: cada feature futura toca dos lenguajes si toca el backend.
+## 7. Estimated effort (as written, before the cuts)
 
-## 7. Esfuerzo estimado
-
-| Pieza | Kotlin hoy | Rust estimado |
+| Piece | Kotlin at the time | Estimated Rust |
 |---|---|---|
-| Lógica no-UI | ~4.100 LOC (medido: 4.177) | ~5.000-6.000 LOC |
-| FFI + facades | — | ~600-900 LOC |
-| Tests | ~1.550 LOC (12 suites) | ~1.800 LOC (11 suites; ProcessTree desaparece) |
+| Non-UI logic | ~4,100 LOC (measured: 4,177) | ~5,000-6,000 LOC |
+| FFI + facades | | ~600-900 LOC |
+| Tests | ~1,550 LOC (12 suites) | ~1,800 LOC (11 suites; ProcessTree disappears) |
 
-Total: ~6-10 sesiones de trabajo (Opción A) o ~1-2 (Opción B).
+Total: about 6-10 work sessions (Option A) or 1-2 (Option B).
 
-## 8. Recomendación
+## 8. Recommendation
 
-Si el objetivo es control de procesos, memoria y arranque: **Opción B primero**
-(fase 5 aislada, detrás de facades), medir, y solo escalar a la Opción A si los números
-justifican el resto. Reescribir descargas y runtime en Rust no compra nada medible hoy y
-es donde vive el riesgo de regresión.
+If the goal is process control, memory and startup: **Option B first** (phase 5
+isolated, behind facades), measure, and scale to Option A only if the numbers justify
+the rest. Rewriting downloads and runtime in Rust buys nothing measurable today, and
+that is where the regression risk lives.
+
+That is, in effect, what happened: phases 3 to 6 landed with cuts, `engine/`
+processes moved first, and the catalogues stayed put.

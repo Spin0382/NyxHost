@@ -1,42 +1,45 @@
-# ServerBox — notas para agentes
+# ServerBox: notes for agents
 
-## Dispositivo de pruebas: usa el CLI `android`, no `adb`
+## Test device: use the `android` CLI, not `adb`
 
-Para conducir la app en el dispositivo conectado usa el CLI de Android (`android`, en
-`~/.local/bin/android`). Está la skill `android-cli` con el detalle de comandos.
+Drive the app on the connected device with the Android CLI (`android`, installed at
+`~/.local/bin/android` on the development machine). The `android-cli` skill has the
+command details.
 
 ```bash
-android layout --flat                       # árbol JSON de la pantalla
-android input tap 'desc=/^Nuevo servidor$/' # tap por selector, sin coordenadas
+android layout --flat                       # screen tree as JSON
+android input tap 'desc=/^Nuevo servidor$/' # tap by selector, no coordinates
 android input scroll 'scrollable=true' --dir=down --speed=700
 android screen capture -o /tmp/pantalla.png
 android install app/build/outputs/apk/release/app-release.apk   # delta install
 ```
 
-Motivos, medidos en este proyecto sobre el Redmi 9A (MIUI, Android 10):
+Why, measured on this project with a Redmi 9A (MIUI, Android 10):
 
-- **`uiautomator dump` miente en este dispositivo.** Reportaba `bounds="[0,0][0,0]"` en el
-  FAB y en el CTA del wizard, lo que llevó a registrar dos veces un defecto de accesibilidad
-  que no existe: `android layout` da `[608,1488][656,1536]` y `[248,1502][473,1542]` y cero
-  nodos con bounds vacíos. Además el volcado falla a veces y no deja archivo.
-- **No adivines coordenadas.** `adb shell input tap <x> <y>` falló varias veces por calcular
-  la posición a ojo desde la captura. El selector lo resuelve.
-- Los selectores son subcadenas sin distinguir mayúsculas: ancla con regex
-  (`txt=/^Guardar cambios$/`) cuando quieras coincidencia exacta.
-- Un CTA fijo fuera del contenedor scrollable no se encuentra con `--until` sobre el
-  `ScrollView`; busca el nodo, no hagas scroll a ciegas.
+- **`uiautomator dump` lies on this device.** It reported `bounds="[0,0][0,0]"` on the
+  FAB and on the wizard CTA, which led to filing an accessibility defect twice that
+  does not exist: `android layout` gives `[608,1488][656,1536]` and
+  `[248,1502][473,1542]` and zero nodes with empty bounds. The dump also fails
+  intermittently and sometimes leaves no file behind.
+- **Do not guess coordinates.** `adb shell input tap <x> <y>` failed several times
+  because the position was estimated by eye from a capture. A selector removes the guess.
+- Selectors are case-insensitive substrings: anchor with a regex
+  (`txt=/^Guardar cambios$/`) when you want an exact match.
+- A fixed CTA outside the scrollable container is not found with `--until` on the
+  `ScrollView`; find the node instead of scrolling blindly.
 
-`adb` sigue vale para lo que el CLI no cubre: `adb devices` (seriales), `dumpsys meminfo`,
-`am force-stop`.
+`adb` is still useful for what the CLI does not cover: `adb devices` (serials),
+`dumpsys meminfo`, `am force-stop`.
 
-## `targetSdk = 28` es estructural
+## `targetSdk = 28` is structural
 
-No subirlo. Android 10+ bloquea `exec()` de archivos en el directorio de datos escribible
-a partir de target 29, y los runtimes de Termux (java/mono/pumpkin) se ejecutan desde ahí.
-Termux hace lo mismo. Cualquier propuesta de migración a AGP 9, `compileSdk` 36 o
-edge-to-edge obligatorio choca con esta restricción; léase el README antes de proponerla.
+Do not raise it. Android 10+ blocks `exec()` of files in the app's writable data
+directory from target 29 on, and the Termux runtimes (java/mono/pumpkin) run from
+there. Termux does the same. Any proposal to migrate to AGP 9, `compileSdk` 36 or
+mandatory edge-to-edge has to reckon with this constraint, so read the README first.
 
-## Optimización sin cambiar la apariencia
+## Optimise without changing what the user sees
 
-Cuando se pida rendimiento, no tocar lo que se ve. Las decisiones de pintado están
-documentadas en el README (sección *Rendimiento*) y en los KDoc de `ui/theme/`.
+When performance work is requested, do not touch anything visual. The painting
+decisions are documented in [docs/performance-and-theme.md](docs/performance-and-theme.md)
+and in the KDoc of `ui/theme/`.
