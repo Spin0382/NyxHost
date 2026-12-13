@@ -1,7 +1,7 @@
 # Engines: Minecraft and Terraria
 
-How NyxHost gets each server running. This covers the setup wizard and the
-per-engine launch behaviour in more detail than the README.
+The wizard installs a runtime and a server. `Engines` then builds the launch
+command for the chosen flavour.
 
 ## Setup wizard
 

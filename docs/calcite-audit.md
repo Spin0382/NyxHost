@@ -6,7 +6,7 @@ so the owner can pick which ones to fix ("fix 2 and 5"). Two follow-up decisions
 are recorded inline: the checksum stance (findings 2 and 3) and the deletion of
 `scripts/` (finding 7), plus the contract tests added in this same branch.
 
-**What this repo does:** a native Android app (Kotlin/Compose plus a Rust core over
+What this repo does: a native Android app (Kotlin/Compose plus a Rust core over
 JNI) that downloads Termux runtimes, installs Minecraft and Terraria servers on the
 phone and runs them as supervised child processes. Assumed load throughout: one
 person, one phone, a handful of servers.
@@ -68,7 +68,7 @@ person, one phone, a handful of servers.
 7. **Lean: `scripts/` was dead code.** `scripts/mc.py` (3,604 lines) and
    `scripts/terraria_script_termux.sh` (1,952 lines) had no reference anywhere in
    the app, docs or build. They were the Termux prototypes the app replaced.
-   **Deleted in this branch** (-5,556 lines), after confirming with a full-repo
+   Deleted in this branch (-5,556 lines), after confirming with a full-repo
    search that only this report mentioned them.
 
 8. **Lean: `CONTRIBUTING.md` had drifted from the code.** Its package tree listed
@@ -94,21 +94,19 @@ icons ship in a single density. Ruled out on purpose: `targetSdk = 28` and the
 Fabric jar without a published checksum are documented decisions in the code, not
 findings.
 
-**Verdict:** healthy where it matters most: checksums from the source in almost
+Verdict: healthy where it matters most: checksums from the source in almost
 every download path, safe deletion, console and editor size limits. Fix finding 1
 first.
-**Lean: -5,556 lines possible**, taken in this branch (finding 7). No dependency
+Lean: -5,556 lines possible, taken in this branch (finding 7). No dependency
 can be removed outright; the icons set (finding 10) is a swap, not a deletion.
 
-**Not checked:** no test or build was run locally for this report (the development
+Not checked: no test or build was run locally for this report (the development
 phone has no JDK, Android SDK or Rust; verification ran through GitHub Actions on
 this branch instead, green). The large screens (`SetupWizard`, `AddonsScreen`,
 `TunnelSheet`) were reviewed by targeted search, not line by line. `scripts/` was
 only read at the header before deletion.
 
 ## Super-Linter: worth adding? Not yet
-
-Judged against this repo, not the general case:
 
 - Nothing lints the code today: no `.github/linters/`, no ktlint or detekt config,
   no project clippy/rustfmt config. The only automated check is `build.yml`:
@@ -143,8 +141,9 @@ Judged against this repo, not the general case:
 
 ## How hard would an Android build of Calcite be?
 
-**Medium-high complexity, and the work is the build, two dependency risks and the
-upkeep. Not the server itself.** Evaluation only; none of this was built.
+The difficulty is medium-high. It sits in the build, two dependency risks and the
+upkeep, since the server code is already portable Rust. Evaluation only; none of
+this was built.
 
 ### What helps
 
@@ -212,6 +211,6 @@ is real work for every release.
 3. **Run the glibc binary through a Termux loader** (ruled out by the spike):
    more fragile than compiling for Android, with the same underlying problem.
 
-**Verdict:** not worth doing now. Leave the door open with an issue to upstream
+Verdict: not worth doing now. Leave the door open with an issue to upstream
 asking for the Android target, and reevaluate when Calcite ships a stable release
 or publishes Android builds.

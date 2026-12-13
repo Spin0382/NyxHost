@@ -1,7 +1,8 @@
 # Rust core
 
-The backend migration is done. This page records the final split between the Rust
-core and Kotlin, so nobody has to re-derive it from git history.
+The migration is done. Rust owns the index, downloads, process supervision and
+unpacking. Kotlin kept the UI, the download catalogues and everything that talks
+to Android directly.
 
 ## What is in Rust
 

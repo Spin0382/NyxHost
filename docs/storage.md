@@ -1,6 +1,6 @@
 # Storage and cold start
 
-Where everything lives, and why the server index survives a power cut.
+All paths below are under the app's `filesDir`.
 
 ## Storage map
 

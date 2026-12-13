@@ -1,6 +1,6 @@
 # Permissions
 
-What NyxHost asks Android for, and why. The list below matches `AndroidManifest.xml`.
+The list below matches `AndroidManifest.xml` exactly.
 
 - `FOREGROUND_SERVICE` with `FOREGROUND_SERVICE_SPECIAL_USE` and
   `FOREGROUND_SERVICE_DATA_SYNC`: keep servers running in the background behind a

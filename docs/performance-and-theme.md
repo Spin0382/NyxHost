@@ -1,6 +1,6 @@
 # Performance and theme
 
-Performance decisions that are decisions, plus the app's own visual scheme.
+Why the performance choices below were made, and how the theme is put together.
 
 ## Performance
 
